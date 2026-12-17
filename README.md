@@ -39,6 +39,21 @@ Optional extras:
 
 Changes reach live pages within about 10 minutes.
 
+## Version 2 preview: Causes → Strengths → Mission → Actions (Dec 2026)
+
+**Preview:** https://tools.gatewayforgood.com/v2/ · **Script:** `v2/sfi.js` · **Settings and wording:** the `v2` block at the end of `content.json`.
+The live page (`sfi.js`, gatewayforgood.com/social-fingerprint) is unchanged until we switch.
+
+- **Four stages**, shown on a journey trail (Start → Causes → Strengths → Mission → Actions → Report). The pawn moves along the road as people answer.
+- **Milestone after Causes, Strengths and Mission:** a badge, then *Share my causes / strengths / Giving Statement* (an image), *Invite others to discover their Social Fingerprint* (a link), and *Continue*. No report until the end.
+- **Mission (Stage 3)** is the giving statement from My Mission Part 1, inside the Index: notes, three drafts from Gigi (`/draft`), refine. "I'd rather write it myself" skips the AI. Under 13: no AI, write it yourself, nothing sent.
+- **Actions (Stage 4):** barriers, open to, belief, next steps, "Which will you do first?", then **Invite others** on its own screen (or "No, I don't want to invite others"), then the optional note, email, and the report.
+- **Tracking:** each stage's start and finish time is saved (`sfi_responses.stages_json`, `sfi_version = 2`). The admin page shows the drop-off table. Invites and shares are kept in the answers (`invites`, `shares`, `invite_choice`). GA4 events carry `sfi_v: 2` and `stage`.
+- **Report:** wording is "Actions You Selected" and "Your first action". "Find organizations" goes to My Mission Part 2 (`/social-fingerprint-mission?step=involved`), since the statement is already written. On screens 980 px and wider the report sits beside a column with the trail, PDF, share and invite.
+- **PDF:** a real, printable PDF (US Letter) built by the Worker (`cloudflare/sfi-pdf.js`, no libraries). It's attached to the emailed report and served by `POST /sfi/pdf` for "Download my report (PDF)". Card pictures for the PDF are small copies in `images/pdf/`. To attach the PDF to version 1 emails too, set `SFI_PDF_FOR_ALL = true` in `cloudflare/worker.js`.
+- **Videos:** any screen can have one. Put a YouTube id in `content.json` → `v2.videos` (`mission`, `milestone_cause`, `milestone_strength`, `milestone_mission`, `invite`); the existing `welcome`, `causes`, `strengths` and `wrap` videos still apply. A blank id shows nothing.
+- **To go live:** point the Kajabi page's code block at `https://tools.gatewayforgood.com/v2/sfi.js` (or copy `v2/sfi.js` over `sfi.js`). Saved progress uses a new key (`sfi_progress_v2`), so nobody resumes into the wrong version.
+
 ## Charity Analyzer (Analyze, Step 1: The Numbers)
 
 The Charity Analyzer (nonprofit 990 ratios, organization search, Form 990-EZ, PDF report) lives in the `analyzer/` folder. It replaced GivingLens in October 2026. Kajabi page: gatewayforgood.com/charity-analyzer.

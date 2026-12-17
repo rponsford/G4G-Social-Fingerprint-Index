@@ -1,4 +1,5 @@
 // Gateway for Good API (Cloudflare Worker) — version 3
+import { buildSfiPdf, toBase64 } from "./sfi-pdf.js";
 // Dashboard setup:
 //   Binding:  D1 database, variable name DB  ->  gfg-research
 //   Secrets:  ANTHROPIC_API_KEY, RESEND_API_KEY, TURNSTILE_SECRET (live since Oct 25, 2026)
@@ -16,6 +17,7 @@
 //                         plus 501(c) subsection, NTEE category and latest revenue (used by the organization list)
 //   POST /sfi/report   returns the on-screen report HTML for the results screen (stores nothing)
 //   POST /mission/report returns My Mission's updated report HTML for the PDF download (stores nothing, sends nothing)
+//   POST /sfi/pdf      returns the Social Fingerprint report as a printable PDF file (stores nothing, sends nothing)
 //   POST /sfi          saves Social Fingerprint progress (milestones) and the finished response; emails the report once on completion; syncs Kajabi
 //   GET  /admin/export, /admin/kajabi-test   retired: they need ADMIN_KEY, which was deleted Oct 25, 2026 (use g4g-admin)
 
@@ -63,6 +65,7 @@ export default {
         if (url.pathname === "/analysis") return saveAnalysis(body, request, env, ctx, cors);
         if (url.pathname === "/sfi") return saveSfi(body, request, env, ctx, cors);
         if (url.pathname === "/sfi/report") return sfiReportScreen(body, request, env, cors);
+        if (url.pathname === "/sfi/pdf") return sfiPdfDownload(body, request, env, cors);
         if (url.pathname === "/mission/report") return missionReportScreen(body, request, env, cors);
       }
       return json({ error: "not_found" }, 404, cors);
@@ -398,10 +401,29 @@ let sfiColumnsReady = false;
 async function ensureSfiColumns(env) {
   if (sfiColumnsReady) return;
   for (const col of ["age_range TEXT", "last_step TEXT", "completed INTEGER DEFAULT 0", "emailed_at TEXT", "updated_at TEXT",
-                     "created_at TEXT", "human_check TEXT", "quality_flags TEXT", "note_sent_at TEXT"]) {
+                     "created_at TEXT", "human_check TEXT", "quality_flags TEXT", "note_sent_at TEXT",
+                     "sfi_version INTEGER", "stages_json TEXT", "giving_statement TEXT", "mission_json TEXT", "mission_at TEXT"]) {
     try { await env.DB.prepare(`ALTER TABLE sfi_responses ADD COLUMN ${col}`).run(); } catch {} // already there
   }
   sfiColumnsReady = true;
+}
+// Version 2 stage log: { cause_start, cause_done, strength_start, ... } -> ISO times. Only known keys are kept.
+const SFI_STAGES = ["cause", "strength", "mission", "action"];
+function cleanStageLog(v) {
+  const out = {};
+  if (v && typeof v === "object") for (const st of SFI_STAGES) for (const k of ["start", "done"]) {
+    const t = clip(v[st + "_" + k], 40); if (t && !isNaN(Date.parse(t))) out[st + "_" + k] = t;
+  }
+  return out;
+}
+// Giving statement written inside the Index (version 2). The name goes under it only for adults.
+function cleanSfiMission(m, first, age) {
+  if (!m || typeof m !== "object") return null;
+  const combined = clip(m.combined, 2000);
+  if (!combined) return null;
+  const adult = age && age !== "13-17" && age !== "under13";
+  return { purpose: clip(m.purpose, 1000), vision: clip(m.vision, 1000), mission: clip(m.mission, 1000), combined,
+    who: adult && m.showName !== false ? clip(first, 80) : "", isGroup: false, drafted: !!m.drafted };
 }
 // Data quality (bots and trolls). Nothing is deleted; suspect rows are flagged so reports can leave them out.
 //   human_check: passed | failed | missing | off (no TURNSTILE_SECRET set yet)
@@ -459,6 +481,17 @@ async function saveSfi(b, request, env, ctx, cors) {
     email, clip(b.zip, 12), subscribe ? 1 : 0, causes.join("; "), strengths.join("; "), answers,
     age, clip(b.step, 40) || (completed ? "complete" : null), completed ? 1 : 0, nowIso, nowIso, human, qflags || null).run();
 
+  // Version 2 (Causes -> Strengths -> Mission -> Actions): when each stage started and finished, and the giving statement.
+  const v2 = Number(b.sfi_v) === 2;
+  const mission = v2 ? cleanSfiMission(b.mission, b.first_name, age) : null;
+  if (v2) {
+    const log = cleanStageLog(b.stage_log);
+    try {
+      await env.DB.prepare("UPDATE sfi_responses SET sfi_version = 2, stages_json = ?, giving_statement = COALESCE(?, giving_statement), mission_json = COALESCE(?, mission_json), mission_at = COALESCE(mission_at, ?) WHERE response_id = ?")
+        .bind(JSON.stringify(log), mission ? mission.combined : null, mission ? JSON.stringify(mission) : null, mission ? nowIso : null, rid).run();
+    } catch (e) { console.error("sfi v2 extras", e); }
+  }
+
   // Forward the "anything else" note to the team once per response (skipped for flagged rows).
   const note = clip((b.answers || {}).comments, 4000);
   if (completed && note && !suspect && env.RESEND_API_KEY) {
@@ -474,9 +507,10 @@ async function saveSfi(b, request, env, ctx, cors) {
   // Email the report once per response.
   const claim = await env.DB.prepare("UPDATE sfi_responses SET emailed_at = ? WHERE response_id = ? AND emailed_at IS NULL")
     .bind(new Date().toISOString(), rid).run();
-  if (claim.meta && claim.meta.changes && env.RESEND_API_KEY) ctx.waitUntil(sendSfiReport({ ...b, email }, env));
+  if (claim.meta && claim.meta.changes && env.RESEND_API_KEY) ctx.waitUntil(sendSfiReport({ ...b, email, sfi_v: v2 ? 2 : 1, mission }, env));
 
   const tags = ["Tool: Social Fingerprint Index"];
+  if (mission) tags.push("Tool: My Mission");
   for (const c of causes) if (CAUSES[c]) tags.push("Cause: " + CAUSES[c]);
   for (const s of strengths) if (STRENGTHS[s]) tags.push("Strength: " + STRENGTHS[s]);
   if (b.group && !minor) tags.push("Group: " + clip(b.group, 60)); // 13-17: interest tags only
@@ -521,6 +555,13 @@ const SFI_LINK_COMMUNITY = { url: "https://www.gatewayforgood.com/offers/R6CUkaM
 // After My Mission, "find organizations" points to the search prompt in the report and to the Charity Analyzer.
 const SFI_LINK_ANALYZE = { url: SFI_ANALYZER_URL, label: "Analyze an organization",
   body: `Your giving statement is written. Use your search prompt (below) to find organizations that fit, then check each one's numbers with ${SFI_ANALYZER_NAME} before you give.` };
+// Version 2: the giving statement is written inside the Index, so "find organizations" goes straight to
+// How You Want to Get Involved (My Mission, Part 2) instead of back to the statement.
+const SFI_FIND_URL = SFI_MISSION_URL + "?step=involved";
+const SFI_LINK_FIND = { url: SFI_FIND_URL, label: "Find organizations that fit",
+  body: "Your giving statement is written. Next, answer six quick questions about how you want to get involved, and we'll turn your Social Fingerprint into a search for organizations that fit you." };
+// Email a PDF copy of the report with every version 1 report too. Version 2 always attaches it.
+const SFI_PDF_FOR_ALL = false;
 const SFI_NEXT_LINKS = {
   "Find organizations that align with my causes": SFI_LINK_STATEMENT,
   "Explore a giving project with others": SFI_LINK_CIRCLE,
@@ -559,6 +600,14 @@ async function sendSfiReport(p, env) {
   const res = await fetch(SFI_BASE + "content.json", { cf: { cacheTtl: 600 } });
   const content = await res.json();
   const m = buildSfiReport(p, content);
+  // The PDF goes along as an attachment (version 2 now; everyone once SFI_PDF_FOR_ALL is true). A PDF problem never stops the email.
+  let attachments;
+  if (p.sfi_v === 2 || SFI_PDF_FOR_ALL) {
+    try {
+      const pdf = await buildSfiPdf(m.pdf, sfiPdfImage);
+      attachments = [{ filename: sfiPdfName(p), content: toBase64(pdf) }];
+    } catch (e) { console.error("sfi pdf", e); }
+  }
   const r = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: "Bearer " + env.RESEND_API_KEY, "Content-Type": "application/json" },
@@ -570,6 +619,7 @@ async function sendSfiReport(p, env) {
       html: m.html,
       text: m.text,
       tags: [{ name: "tool", value: "social-fingerprint" }],
+      ...(attachments ? { attachments } : {}),
     }),
   });
   return { status: r.status };
@@ -601,7 +651,13 @@ function buildSfiReport(p, content, opts = {}) {
   const gName = GR ? (GR.name || "").trim() : "";
   const titleWho = GR ? (gName ? esc(gName) + "'s" : "Our") + " Group" : who;
   const gCount = (k, id) => { if (!GR) return 0; const x = (k === "cause" ? GR.causes : GR.strengths).find((y) => y.id === id); return (x && x.n) || 0; };
-  const link = n => (M && SFI_NEXT_LINKS[n] === SFI_LINK_STATEMENT) ? SFI_LINK_ANALYZE : SFI_NEXT_LINKS[n];
+  const V2 = p.sfi_v === 2; // Index version 2: Causes -> Strengths -> Mission -> Actions, statement written inside the Index
+  const FOUND = M && (M.prompt || (M.summary || []).length); // "how you want to get involved" is done (My Mission, Part 2)
+  const link = n => SFI_NEXT_LINKS[n] !== SFI_LINK_STATEMENT ? SFI_NEXT_LINKS[n] : V2 ? (FOUND ? SFI_LINK_ANALYZE : M ? SFI_LINK_FIND : SFI_LINK_STATEMENT) : M ? SFI_LINK_ANALYZE : SFI_LINK_STATEMENT;
+  const W = { // wording: version 2 talks about actions, not steps
+    plan: V2 ? "Actions You Selected" : "Your next steps",
+    first: V2 ? (next0 => next0 > 1 ? "Your first action" : "Your action") : (next0 => next0 > 1 ? "Your first step" : "Your next step"),
+  };
 
   // Colors match the experience.
   const GREEN = "#2e7d32", DARK = "#1b5e20", INK = "#1d2a1f", MUTED = "#5d6b5f", LINE = "#d9e0d4", SOFT = "#e3efe0", BG = "#f3f5ef", GREY = "#8a8f88";
@@ -623,7 +679,7 @@ function buildSfiReport(p, content, opts = {}) {
   const featured = n => { const l = link(n);
     return `<tr><td style="padding:6px 28px 4px">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:${GREEN};background-image:linear-gradient(135deg,${DARK},${GREEN});border-radius:16px"><tr><td style="padding:22px 22px 20px">
-      <div style="${FONT}font-size:12px;letter-spacing:2px;text-transform:uppercase;color:#d7ecd5;font-weight:bold">${next.length > 1 ? "Your first step" : "Your next step"}</div>
+      <div style="${FONT}font-size:12px;letter-spacing:2px;text-transform:uppercase;color:#d7ecd5;font-weight:bold">${W.first(next.length)}</div>
       <div style="${H}color:#ffffff;font-size:23px;line-height:1.25;margin-top:6px">${esc(title(n))}</div>
       <div style="${FONT}font-size:15px;line-height:1.55;color:#ffffff;margin-top:10px">${esc(l.body)}</div>
       ${l.url ? btn(l.url, l.label, true) : ""}
@@ -672,7 +728,24 @@ function buildSfiReport(p, content, opts = {}) {
   // ---------- 4. Your giving path: Connect, Analyze, Invest ----------
   // state: "done" | "next" | "open" (available now) | "soon"
   const DONE = "done", NEXT = "next", OPEN = "open", SOON = "soon";
-  const PATH = [
+  const PATH = V2 && !FOUND ? [
+    { title: "Connect", here: true, blurb: "Know what you care about, what you bring, and why you give.", steps: [
+      { t: "Discover your causes", s: DONE },
+      { t: "Identify your strengths", s: DONE },
+      { t: "Write your giving statement", s: M ? DONE : NEXT, url: SFI_MISSION_URL, label: "Write my giving statement" },
+      { t: "Find organizations that fit: how you want to get involved, plus a search prompt", s: M ? NEXT : SOON, url: SFI_FIND_URL, label: "Find organizations" },
+    ] },
+    { title: "Analyze", blurb: "Look closely at the organizations you've found, and see where you can make the most impact.", steps: [
+      { t: "The Numbers: check an organization's finances", s: OPEN, url: SFI_ANALYZER_URL, label: SFI_ANALYZER_NAME },
+      { t: "The People: an organization's leadership and culture", s: SOON },
+      { t: "The Impact: where your giving will make the most difference", s: SOON },
+    ], out: "The result: an assessment of how you can make an impact with each organization." },
+    { title: "Invest", blurb: "Take action and measure what changes.", steps: [
+      { t: "Invest your money", s: SOON },
+      { t: "Invest your time, or a blend of time and money", s: SOON },
+      { t: "Measure your impact: on you, your group, and your cause", s: SOON },
+    ] },
+  ] : [
     { title: "Connect", here: !M, blurb: "Know what you care about and what you bring.", steps: [
       { t: "Discover your causes", s: DONE },
       { t: "Identify your strengths", s: DONE },
@@ -729,7 +802,7 @@ function buildSfiReport(p, content, opts = {}) {
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:6px">
       ${[["Purpose", M.purpose], ["Vision", M.vision], ["Mission", M.mission]].filter(r => r[1]).map(([k, v]) => `<tr><td style="padding:10px 4px;border-bottom:1px solid ${LINE}"><div style="${FONT}font-size:12px;font-weight:bold;letter-spacing:1px;text-transform:uppercase;color:${GREEN}">${k}</div><div style="${FONT}font-size:15px;line-height:1.5;color:${INK};margin-top:2px">${esc(v)}</div></td></tr>`).join("")}
     </table></td></tr>` : "";
-  const findBlock = M ? `${sectionHead("Analyze", "Find organizations that fit")}
+  const findBlock = M && (!V2 || FOUND) ? `${sectionHead("Analyze", "Find organizations that fit")}
     ${M.summary && M.summary.length ? `<tr><td style="padding:0 28px 4px"><div style="${FONT}font-size:13px;font-weight:bold;color:${INK};margin:4px 0 6px">${GR ? "How your group wants to get involved" : "How you want to get involved"}</div>
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${M.summary.map(([k, v]) => `<tr><td width="110" valign="top" style="${FONT}font-size:14px;font-weight:bold;color:${GREEN};padding:3px 0">${esc(k)}</td><td valign="top" style="${FONT}font-size:14px;line-height:1.45;color:${INK};padding:3px 0">${esc(v)}</td></tr>`).join("")}</table></td></tr>` : ""}
     ${M.prompt ? `<tr><td style="padding:14px 28px 4px"><div style="${FONT}font-size:13px;font-weight:bold;color:${INK};margin-bottom:6px">Your search prompt</div>
@@ -751,7 +824,7 @@ function buildSfiReport(p, content, opts = {}) {
   const moreBlock = (title, arr, map) => arr.length ? `<tr><td style="padding:10px 28px 4px"><div style="${FONT}font-size:13px;font-weight:bold;color:${INK};margin-bottom:8px">${esc(title)}</div>${chips(arr, map)}</td></tr>` : "";
 
   const preheader = M ? `${GR ? "Our" : "Your"} Giving Statement: ${M.combined.slice(0, 90)}` : next.length
-    ? `Your next step: ${title(next[0])}. Plus your top causes and strengths.`
+    ? `${V2 ? "Your first action" : "Your next step"}: ${title(next[0])}. Plus your top causes and strengths.`
     : "Your Social Fingerprint, your causes and strengths, and your giving path.";
 
   const body = `<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;background:#ffffff;border-radius:18px;overflow:hidden">
@@ -763,12 +836,13 @@ function buildSfiReport(p, content, opts = {}) {
   </td></tr>
   ${statementBlock}
   <tr><td style="padding:14px 28px 0">
-    ${GR && M ? P(`<b>Your group's Social Fingerprint is complete.</b> You know what you care about together, the strengths you bring, and why you give. Here's your group snapshot, how to find organizations that fit, and where you are on your giving path. Forward this report to everyone in your group.`, "text-align:center")
+    ${V2 && M && !FOUND ? P(`<b>Your Social Fingerprint is complete.</b> You know what you care about, the strengths you bring, and why you give. Here are the actions you selected, plus your causes, strengths, and where you are on your giving path.`, "text-align:center")
+      : GR && M ? P(`<b>Your group's Social Fingerprint is complete.</b> You know what you care about together, the strengths you bring, and why you give. Here's your group snapshot, how to find organizations that fit, and where you are on your giving path. Forward this report to everyone in your group.`, "text-align:center")
       : M ? P(`<b>Your Social Fingerprint is complete.</b> You know what you care about, the strengths you bring, and why you give. Here's how to find organizations that fit, plus your causes, strengths, and where you are on your giving path.`, "text-align:center")
         : P(`<b>Congratulations, and thank you for taking the first step in your giving journey!</b> Based on your responses, here are your next steps, as well as the causes and strengths you've selected.`, "text-align:center")}
   </td></tr>
 
-  ${next.length ? `${sectionHead("Your action plan", "Your next steps")}
+  ${next.length ? `${sectionHead("Your action plan", W.plan)}
   ${featured(next[0])}
   ${next.slice(1).map(more).join("")}` : ""}
   ${ideasBlock}
@@ -786,7 +860,7 @@ function buildSfiReport(p, content, opts = {}) {
   <!--SFI_SHARE-->
 
   ${sectionHead("Where you're headed", "Your giving path")}
-  <tr><td style="padding:0 28px 4px">${P(M ? `Every giving journey moves through three stages. You've finished <b>Connect</b>, and you're now in <b>Analyze</b>.` : `Every giving journey moves through three stages. You've just finished the first two steps of <b>Connect</b>.`, `color:${MUTED};font-size:14px;margin:0`)}</td></tr>
+  <tr><td style="padding:0 28px 4px">${P(V2 && !FOUND ? `Every giving journey moves through three stages. You've finished the first ${M ? "three" : "two"} steps of <b>Connect</b>.` : M ? `Every giving journey moves through three stages. You've finished <b>Connect</b>, and you're now in <b>Analyze</b>.` : `Every giving journey moves through three stages. You've just finished the first two steps of <b>Connect</b>.`, `color:${MUTED};font-size:14px;margin:0`)}</td></tr>
   ${PATH.map((st, i) => stageHtml(st, i + 1)).join("")}
 
   <tr><td align="center" style="padding:28px 28px 30px;background:#ffffff;border-top:1px solid ${LINE}">
@@ -811,18 +885,18 @@ ${body.replace("<!--SFI_SHARE-->", "")}
   if (M) {
     T.push(`${M.isGroup ? "OUR" : "MY"} GIVING STATEMENT`, `"${M.combined}"${M.who ? " — " + M.who : ""}`);
     if (M.purpose) T.push("Purpose: " + M.purpose); if (M.vision) T.push("Vision: " + M.vision); if (M.mission) T.push("Mission: " + M.mission);
-    T.push("", GR ? "Your group's Social Fingerprint is complete. Here's your group snapshot, how to find organizations that fit, and where you are on your giving path." : "Your Social Fingerprint is complete. Here's how to find organizations that fit, plus your causes, strengths, and where you are on your giving path.", "");
+    T.push("", GR ? "Your group's Social Fingerprint is complete. Here's your group snapshot, how to find organizations that fit, and where you are on your giving path." : V2 && !FOUND ? "Your Social Fingerprint is complete. Here are the actions you selected, plus your causes, strengths, and where you are on your giving path." : "Your Social Fingerprint is complete. Here's how to find organizations that fit, plus your causes, strengths, and where you are on your giving path.", "");
     if (GR) { T.push("GROUP SNAPSHOT"); gRows.forEach(([k, v]) => T.push(`${k}: ${v}`)); T.push(""); }
   } else T.push("Congratulations, and thank you for taking the first step in your giving journey! Based on your responses, here are your next steps, as well as the causes and strengths you've selected.", "");
   if (next.length) {
-    T.push("YOUR NEXT STEPS");
+    T.push(V2 ? "ACTIONS YOU SELECTED" : "YOUR NEXT STEPS");
     next.forEach((n, i) => { const l = link(n); T.push(`${i + 1}. ${title(n)}`, `   ${l.body}`); if (l.url) T.push(`   ${l.label}: ${l.url}`); });
     T.push("");
   }
   if (s1 && c1 && (s1.items || []).length) T.push(`A first idea: put your ${GR ? "group's " : ""}${s1.name} strength to work for ${c1.name}.`);
   if (openTo.length) T.push(`You're open to: ${openTo.join(", ").toLowerCase()}.`);
   barriers.forEach(b => T.push(SFI_BARRIER_TIPS[b]));
-  if (M) {
+  if (M && (!V2 || FOUND)) {
     T.push("", "FIND ORGANIZATIONS THAT FIT");
     (M.summary || []).forEach(([k, v]) => T.push(`${k}: ${v}`));
     if (M.prompt) T.push("", "Your search prompt (copy into any AI tool):", M.prompt);
@@ -843,7 +917,28 @@ ${body.replace("<!--SFI_SHARE-->", "")}
   });
   T.push("", "Gateway for Good · Reuniting a divided world", screen ? "Questions? Email team@gatewayforgood.com." : "Questions? Just reply to this email.");
 
+  // Model for the printable PDF (cloudflare/sfi-pdf.js): same content, laid out for paper.
+  const plain = t => String(t || "").replace(/<[^>]+>/g, "");
+  const pdfIdeas = [];
+  if (s1 && c1 && (s1.items || []).length) pdfIdeas.push(`A first idea: put your ${GR ? "group's " : ""}${s1.name} strength to work for ${c1.name}. For example: ${s1.items.slice(0, 2).join("; ").toLowerCase()}.`);
+  if (openTo.length) pdfIdeas.push(`You're open to: ${openTo.join(", ").toLowerCase().replace(/\bmy\b/g, "your")}. Look for these when you reach out to organizations.`);
+  barriers.forEach(b => pdfIdeas.push(SFI_BARRIER_TIPS[b]));
+  const pdfCard = k => c => ({ id: c.id, name: c.name, tag: c.tag, items: c.items || [], search: c.search || [], img: SFI_BASE + "images/pdf/" + k + "/" + c.id + ".jpg" });
+  const pdf = {
+    title: GR ? `${gName ? gName + "'s" : "Our"} Group Social Fingerprint` : `${name ? name + "'s" : "My"} Social Fingerprint`,
+    docTitle: `${name ? name + "'s " : ""}Social Fingerprint Report`,
+    subtitle: GR ? "Group Social Fingerprint Report" : "Social Fingerprint Report", date: (M ? "Updated " : "") + date, org,
+    statement: M ? { combined: M.combined, who: M.who, purpose: M.purpose, vision: M.vision, mission: M.mission, label: (M.isGroup ? "Our" : "My") + " Giving Statement" } : null,
+    causes: causes.map(pdfCard("cause")), strengths: strengths.map(pdfCard("strength")),
+    causesTitle: GR ? "Our focus causes" : "The causes I care about most", strengthsTitle: GR ? "The strengths we bring" : "The strengths I bring",
+    actions: next.map(n => { const l = link(n); return { title: title(n), body: plain(l.body), label: l.label, url: l.url }; }),
+    ideas: pdfIdeas.map(plain),
+    path: PATH.map(st => ({ title: st.title, here: !!st.here, steps: st.steps.map(x => ({ t: x.t, s: x.s, url: x.url })) })),
+    logo: SFI_BASE + "givinglens/img/g4g-logo-pdf.jpg", findUrl: "MySocialFingerprint.com", findHref: "https://www.gatewayforgood.com/social-fingerprint?utm_source=report_pdf",
+  };
+
   return {
+    pdf,
     subject: GR ? (gName ? `${gName}: your Group Social Fingerprint report` : "Your Group Social Fingerprint report")
       : M ? (name ? `${name}, here's your updated Social Fingerprint` : "Your updated Social Fingerprint") : name ? `${name}, here's your Social Fingerprint` : "Your Social Fingerprint",
     html,
@@ -866,11 +961,33 @@ async function sfiReportScreen(b, request, env, cors) {
   if ((await bump(env, "sfirep:" + ip + ":" + today())) > SFI_REPORTS_SCREEN_PER_IP_PER_DAY) return json({ error: "rate_limited" }, 429, cors);
   const res = await fetch(SFI_BASE + "content.json", { cf: { cacheTtl: 600 } });
   const content = await res.json();
-  const p = { first_name: clip(b.first_name, 80), index: clip(b.index, 40), submitted_at: clip(b.submitted_at, 40),
-    top_causes: list(b.top_causes, 5), top_strengths: list(b.top_strengths, 5), answers: b.answers || {} };
-  const m = buildSfiReport(p, content, { screen: true });
+  const m = buildSfiReport(screenPayload(b), content, { screen: true });
   return json({ ok: true, html: m.body }, 200, cors);
 }
+// What the results screen and the PDF download may send: no email, nothing stored.
+function screenPayload(b) {
+  const v2 = Number(b.sfi_v) === 2, age = SFI_AGES.includes(b.age_range) ? b.age_range : "";
+  return { first_name: clip(b.first_name, 80), index: clip(b.index, 40), submitted_at: clip(b.submitted_at, 40),
+    top_causes: list(b.top_causes, 5), top_strengths: list(b.top_strengths, 5), answers: b.answers || {},
+    sfi_v: v2 ? 2 : 1, mission: v2 ? cleanSfiMission(b.mission, b.first_name, age) : null };
+}
+
+// ---------- /sfi/pdf: the report as a printable PDF file ("Download my report (PDF)") ----------
+async function sfiPdfDownload(b, request, env, cors) {
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  if ((await bump(env, "sfipdf:" + ip + ":" + today())) > SFI_REPORTS_SCREEN_PER_IP_PER_DAY) return json({ error: "rate_limited" }, 429, cors);
+  const res = await fetch(SFI_BASE + "content.json", { cf: { cacheTtl: 600 } });
+  const p = screenPayload(b);
+  const m = buildSfiReport(p, await res.json());
+  const pdf = await buildSfiPdf(m.pdf, sfiPdfImage);
+  return new Response(pdf, { status: 200, headers: { ...cors, "Content-Type": "application/pdf",
+    "Content-Disposition": `attachment; filename="${sfiPdfName(p)}"`, "Cache-Control": "no-store" } });
+}
+async function sfiPdfImage(url) {
+  const r = await fetch(url, { cf: { cacheTtl: 86400 } });
+  return r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
+}
+const sfiPdfName = (p) => ((p.first_name || "").replace(/[^A-Za-z0-9 ]/g, "").trim().replace(/\s+/g, "-") || "My") + "-Social-Fingerprint-Report.pdf";
 
 // ---------- /mission/report: My Mission's updated report, for "Download my report (PDF)" ----------
 // Stateless like /sfi/report: builds the same updated report /mission emails, stores nothing, sends nothing.

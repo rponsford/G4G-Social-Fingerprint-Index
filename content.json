@@ -960,5 +960,119 @@
    "65+",
    "65 or older"
   ]
- ]
+ ],
+ "v2": {
+  "_readme": "Version 2 of the Index (preview at tools.gatewayforgood.com/v2/). Four stages: Causes, Strengths, Mission, Actions. A milestone (share, invite, continue) follows each of the first three. The live page (sfi.js) ignores this block. Leave a video id blank to show no video on that screen.",
+  "flow": [
+   "past12",
+   {
+    "sort": "cause"
+   },
+   "why_causes",
+   "giving_align",
+   {
+    "milestone": "cause"
+   },
+   {
+    "sort": "strength"
+   },
+   "vol_align",
+   {
+    "milestone": "strength"
+   },
+   "mission_intro",
+   "mission_notes",
+   {
+    "milestone": "mission"
+   },
+   "actions_intro",
+   "barriers",
+   "open_to",
+   "belief_post",
+   "next_steps",
+   "invite",
+   "comments",
+   "contact",
+   "results"
+  ],
+  "stages": [
+   {
+    "id": "cause",
+    "n": 1,
+    "name": "Causes",
+    "title": "Your causes",
+    "done": "You found your causes{name}!",
+    "done_text": "These are the areas of need that move you most. Next, let's find the strengths you bring."
+   },
+   {
+    "id": "strength",
+    "n": 2,
+    "name": "Strengths",
+    "title": "Your strengths",
+    "done": "You found your strengths{name}!",
+    "done_text": "You know what you care about and what you bring. Next, let's put into words why you give."
+   },
+   {
+    "id": "mission",
+    "n": 3,
+    "name": "Mission",
+    "title": "Your mission",
+    "done": "Your Giving Statement is ready{name}!",
+    "done_text": "This is your North Star. It's what we'll use to help you find organizations that fit. One stage to go."
+   },
+   {
+    "id": "action",
+    "n": 4,
+    "name": "Actions",
+    "title": "Your actions",
+    "done": "",
+    "done_text": ""
+   }
+  ],
+  "sections": {
+   "cause": {
+    "eyebrow": "Stage 1 of 4 · Your causes"
+   },
+   "strength": {
+    "eyebrow": "Stage 2 of 4 · Your strengths"
+   }
+  },
+  "welcome_text": "Four stages: your causes, your strengths, your mission, and your actions. After each one you can share what you found. Your full Social Fingerprint Report comes at the end. It takes about 15 minutes.",
+  "report_note": "Your full Social Fingerprint Report comes at the end of Stage 4.",
+  "mission": {
+   "title": "Why do you give{name}?",
+   "intro": "Your causes and strengths show what you care about and what you bring. Your giving statement pulls them together in a sentence or two: your purpose, your vision, and your mission. It becomes your North Star, and it's what we'll use to help you find organizations that fit. It takes about five minutes.",
+   "ai_note": "Gigi, our AI giving intern (powered by Claude from Anthropic), turns your notes and picks into suggested wording. Your notes and picks are sent to write the drafts; your name and email aren't. Please leave out health, financial, or other sensitive details."
+  },
+  "actions": {
+   "title": "Last stage: your actions{name}",
+   "intro": "A few quick questions about what gets in the way, what you're open to, and what you'd like to do next. Then we'll build your full Social Fingerprint Report."
+  },
+  "invite": {
+   "title": "Who else should discover their Social Fingerprint?",
+   "text": "Invite friends, family, or colleagues to find their own causes, strengths, and mission. You don't have to share your results. They'll get a link to start their own."
+  },
+  "videos": {
+   "mission": {
+    "id": "",
+    "title": "Writing your giving statement"
+   },
+   "milestone_cause": {
+    "id": "",
+    "title": "You found your causes"
+   },
+   "milestone_strength": {
+    "id": "",
+    "title": "You found your strengths"
+   },
+   "milestone_mission": {
+    "id": "",
+    "title": "Your giving statement"
+   },
+   "invite": {
+    "id": "",
+    "title": "Invite others"
+   }
+  }
+ }
 }

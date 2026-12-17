@@ -142,9 +142,30 @@ async function home(who, full, env) {
 <div class="stat"><b>${sfiTotal}</b>responses started</div><div class="stat"><b>${sfiDone}</b>finished</div>
 <div class="stat"><b>${sfiFlag}</b>flagged as bots</div><div class="stat"><b>${sfiFast}</b>finished too fast</div></div>
 <p class="muted">Flagged rows (failed the human check or filled the hidden field) are left out of downloads unless you choose "incl. flagged". "Too fast" rows stay in, with a quality_flags column so you can filter them.</p></div>
+${await funnelCard(env)}
 ${full ? await kajabiCard(env) : ""}
 <div class="card"><h2 style="margin-top:0;font-size:17px">Downloads</h2><table><tr><th>Table</th><th>Rows</th><th></th></tr>${rows.join("")}</table></div>
 <p class="muted">Summary charts and plain-English questions will live here next.</p>`);
+}
+
+// Version 2 of the Index (Causes -> Strengths -> Mission -> Actions) records when each stage starts and finishes
+// (sfi_responses.stages_json), so we can see where people stop. Bots are left out.
+const FUNNEL = [["cause_start", "Started Stage 1: Causes"], ["cause_done", "Finished Causes"], ["strength_start", "Started Stage 2: Strengths"], ["strength_done", "Finished Strengths"],
+  ["mission_start", "Started Stage 3: Mission"], ["mission_done", "Finished Mission (giving statement)"], ["action_start", "Started Stage 4: Actions"], ["action_done", "Finished Actions"]];
+async function funnelCard(env) {
+  let rows;
+  try {
+    const sel = FUNNEL.map(([k], i) => `SUM(CASE WHEN stages_json LIKE '%"${k}"%' THEN 1 ELSE 0 END) AS s${i}`).join(", ");
+    rows = await env.DB.prepare(`SELECT ${sel}, SUM(CASE WHEN completed = 1 THEN 1 ELSE 0 END) AS done, COUNT(*) AS n FROM sfi_responses WHERE sfi_version = 2 AND ${SUSPECT_SQL}`).first();
+  } catch { rows = null; } // before the first version 2 response, the columns don't exist yet
+  const head = `<h2 style="margin-top:0;font-size:17px">Where people stop (Index version 2)</h2>`;
+  if (!rows || !rows.n) return `<div class="card">${head}<p class="muted">No version 2 responses yet. Once people use the new four-stage Index, this shows how many start and finish each stage.</p></div>`;
+  const first = rows.s0 || 1;
+  const tr = FUNNEL.map(([, label], i) => { const v = rows["s" + i] || 0, prev = i ? rows["s" + (i - 1)] || 0 : v;
+    return `<tr><td>${label}</td><td>${v}</td><td>${Math.round(100 * v / first)}%</td><td>${i && prev > v ? "−" + (prev - v) : ""}</td></tr>`; }).join("");
+  return `<div class="card">${head}<table><tr><th>Stage</th><th>People</th><th>Of everyone who started</th><th>Lost since the row above</th></tr>${tr}
+<tr><td><b>Got their report</b></td><td><b>${rows.done || 0}</b></td><td>${Math.round(100 * (rows.done || 0) / first)}%</td><td></td></tr></table>
+<p class="muted">Counts people, not visits. "Lost" means they started the row above but not this one (yet). Preview and live version 2 responses are both counted.</p></div>`;
 }
 
 async function exportData(url, full, env) {

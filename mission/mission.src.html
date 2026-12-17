@@ -488,6 +488,8 @@ footer { font-size: 13px; color: var(--muted); text-align: center; }
       <a id="open-chatgpt" target="_blank" rel="noopener">ChatGPT</a>
       <a id="open-claude" target="_blank" rel="noopener">Claude</a>
       <a id="open-perplexity" target="_blank" rel="noopener">Perplexity</a>
+      <a id="open-gemini" target="_blank" rel="noopener">Gemini</a>
+      <a id="open-grok" target="_blank" rel="noopener">Grok</a>
     </div>
     <div class="websearch">
       <h3>Or search the web</h3>
@@ -1459,6 +1461,8 @@ footer { font-size: 13px; color: var(--muted); text-align: center; }
     $("open-chatgpt").href = "https://chatgpt.com/?q=" + q;
     $("open-claude").href = "https://claude.ai/new?q=" + q;
     $("open-perplexity").href = "https://www.perplexity.ai/search?q=" + q;
+    $("open-gemini").href = "https://gemini.google.com/app"; // Gemini can't take a prompt in the link; the click copies it to paste
+    $("open-grok").href = "https://grok.com/?q=" + q;
     const wl = $("web-links"); wl.innerHTML = "";
     webQueries().forEach((w) => { const a = document.createElement("a"); a.target = "_blank"; a.rel = "noopener"; a.href = "https://www.google.com/search?q=" + encodeURIComponent(w.q); a.textContent = "Google: " + w.label; a.title = w.q; wl.appendChild(a); });
     renderSummary(); promptNote("");
@@ -1469,7 +1473,7 @@ footer { font-size: 13px; color: var(--muted); text-align: center; }
     try { await navigator.clipboard.writeText(promptText); promptNote("Copied. Paste it into ChatGPT, Claude, Gemini, Perplexity, or your favorite AI tool."); }
     catch { promptNote("Select the prompt above and copy it."); }
   };
-  document.querySelectorAll("#open-chatgpt,#open-claude,#open-perplexity").forEach((a) => a.addEventListener("click", async () => {
+  document.querySelectorAll("#open-chatgpt,#open-claude,#open-perplexity,#open-gemini,#open-grok").forEach((a) => a.addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(promptText); promptNote("We also copied your prompt, in case it doesn't fill in automatically. Just paste it."); } catch {}
   }));
 
@@ -1581,5 +1585,8 @@ footer { font-size: 13px; color: var(--muted); text-align: center; }
 
   setWho(st.group, true);
   go("s1", false);
+  // ?step=involved (from the Social Fingerprint report, version 2): the giving statement is already written in the Index,
+  // so go straight to Part 2, How You Want to Get Involved. Without a saved statement on this device, Part 1 shows as usual.
+  try { if ((new URLSearchParams(location.search).get("step") || "").toLowerCase() === "involved" && !st.group && SM().combined) startPart2(); } catch {}
 })();
 </script>
