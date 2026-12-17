@@ -41,6 +41,20 @@ ROOT.innerHTML = "<style>:host {\n  display: block;\n  color-scheme: light;\n  -
   const save = (wb) => { try { localStorage.setItem(KEY, JSON.stringify(wb)); } catch {} };
   const wb = load();
   wb.version = 1; wb.person = wb.person || {}; wb.fingerprint = wb.fingerprint || {}; wb.statements = wb.statements || {};
+  // A "Find organizations" link from the Social Fingerprint report (version 2) carries the person's causes, strengths and
+  // giving statement in the part after # (never sent to any server), so Part 2 works on any device or browser.
+  // It fills this device's workbook, then the address is cleaned so the data doesn't stay in bookmarks or history.
+  try {
+    const m = /[#&]sfi=([A-Za-z0-9_-]+)/.exec(location.hash || "");
+    if (m) {
+      const b64 = m[1].replace(/-/g, "+").replace(/_/g, "/");
+      const d = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b64 + "===".slice((b64.length + 3) % 4)), (c) => c.charCodeAt(0))));
+      if (Array.isArray(d.c) && d.c.length) wb.fingerprint = Object.assign({}, wb.fingerprint, { causes: d.c.slice(0, 5), strengths: (d.s || []).slice(0, 5), source: "report-link" });
+      if (d.m && d.m.combined) { wb.statements = { purpose: String(d.m.purpose || ""), vision: String(d.m.vision || ""), mission: String(d.m.mission || ""), combined: String(d.m.combined), source: "report-link", updatedAt: new Date().toISOString() }; wb.person.isGroup = false; }
+      save(wb);
+      history.replaceState(null, "", location.pathname + location.search);
+    }
+  } catch {}
 
   // Ids and labels match the live Social Fingerprint Index cards.
   const CAUSES = [["animal","Animal Care"],["arts","Arts & Culture"],["cultural","Cultural Preservation"],["historic","Historic Preservation"],["children","Children & Youth"],["elder","Elder Care"],["education","Educational Institutions"],["informal","Informal Education"],["emergency","Emergency & Disaster Relief"],["environment","Environmental"],["family","Family Services"],["research","Health Research"],["hospitals","Hospitals & Medical Care"],["pubhealth","Public Health"],["housing","Housing"],["hunger","Hunger"],["disability","Physical & Mental Disabilities"],["religious","Religious & Spiritual"],["justice","Civil Rights & Civic Engagement"],["vets","Veterans & First Responders"]];

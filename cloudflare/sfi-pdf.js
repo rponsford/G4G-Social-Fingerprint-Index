@@ -217,7 +217,7 @@ export async function buildSfiPdf(model, getImage) {
       pg.text(M + 32, y + 14, a.title, "B", 11, C.ink);
       let ly2 = y + 29;
       for (const l of bl) { pg.text(M + 32, ly2, l, "R", 9.5, C.ink); ly2 += 13; }
-      if (a.url) { const t = (a.label || "Open") + " -> " + a.url.replace(/^https?:\/\/(www\.)?/, "").replace(/\?.*$/, ""); pg.text(M + 32, ly2 + 1, t, "B", 8.5, C.green); pg.link(M + 32, ly2 - 9, width(t, "B", 8.5), 12, a.url); }
+      if (a.url) { const t = (a.label || "Open") + " -> " + a.url.replace(/^https?:\/\/(www\.)?/, "").replace(/[?#].*$/, ""); pg.text(M + 32, ly2 + 1, t, "B", 8.5, C.green); pg.link(M + 32, ly2 - 9, width(t, "B", 8.5), 12, a.url); }
       y += hh + 4;
     }
   }
@@ -249,25 +249,31 @@ export async function buildSfiPdf(model, getImage) {
   }
 
   // Details for each cause and strength
-  const details = (eyebrow, title, list, itemsLabel, termsLabel) => {
+  // Each cause and strength with its card picture on the left and the text beside it
+  const details = async (eyebrow, title, list, itemsLabel, termsLabel, kind) => {
     sectionHead(eyebrow, title, 90);
+    const TH = 58, X = M + TH + 14, TW = W - M - X;
     for (const c of list) {
       const items = (c.items || []).slice(0, 6), terms = (c.search || []).slice(0, 5);
-      const termLines = terms.length ? wrap(termsLabel + ": " + terms.join(" \u00b7 "), "R", 9, W - 2 * M - 16) : [];
-      const itemLines = items.map((t) => wrap(t, "R", 9.5, W - 2 * M - 30));
+      const termLines = terms.length ? wrap(termsLabel + ": " + terms.join(" \u00b7 "), "R", 9, TW) : [];
+      const itemLines = items.map((t) => wrap(t, "R", 9.5, TW - 14));
       const h = 22 + (items.length ? 14 : 0) + itemLines.reduce((t, l) => t + l.length * 12.5, 0) + termLines.length * 12 + 12;
-      need(Math.min(h, 200));
-      pg.text(M, y + 13, c.name, "T", 13, C.ink);
-      pg.text(M + width(c.name, "T", 13) + 8, y + 13, c.tag || "", "I", 8.5, C.muted);
+      need(Math.max(TH + 12, Math.min(h, 200)));
+      const key = await img(kind + "_" + c.id, c.img);
+      if (key) pg.image(key, M, y + 2, TH, TH, 9); else pg.rrect(M, y + 2, TH, TH, 9, C.bg);
+      const top = y;
+      pg.text(X, y + 13, c.name, "T", 13, C.ink);
+      pg.text(X + width(c.name, "T", 13) + 8, y + 13, c.tag || "", "I", 8.5, C.muted);
       y += 20;
-      if (items.length) { need(14); pg.text(M, y + 10, itemsLabel, "B", 8.5, C.ink); y += 14; }
-      for (const l of itemLines) { need(l.length * 12.5); pg.circle(M + 6, y + 6, 1.8, C.green); for (const t of l) { pg.text(M + 14, y + 9, t, "R", 9.5, C.ink); y += 12.5; } }
-      if (termLines.length) { y += 3; for (const t of termLines) { need(12); pg.text(M, y + 9, t, "R", 9, C.muted); y += 12; } }
-      y += 10;
+      if (items.length) { need(14); pg.text(X, y + 10, itemsLabel, "B", 8.5, C.ink); y += 14; }
+      for (const l of itemLines) { need(l.length * 12.5); pg.circle(X + 6, y + 6, 1.8, C.green); for (const t of l) { pg.text(X + 14, y + 9, t, "R", 9.5, C.ink); y += 12.5; } }
+      if (termLines.length) { y += 3; for (const t of termLines) { need(12); pg.text(X, y + 9, t, "R", 9, C.muted); y += 12; } }
+      if (y < top + TH + 6) y = top + TH + 6;
+      y += 12;
     }
   };
-  details("My Social Fingerprint", "My causes in detail", model.causes, "What this looks like", "Search terms for finding organizations");
-  details("My Social Fingerprint", "My strengths in detail", model.strengths, "Ways you can help", "Volunteer roles to look for");
+  await details("My Social Fingerprint", "My causes in detail", model.causes, "What this looks like", "Search terms for finding organizations", "cause");
+  await details("My Social Fingerprint", "My strengths in detail", model.strengths, "Ways you can help", "Volunteer roles to look for", "strength");
 
   // Giving path
   if ((model.path || []).length) {

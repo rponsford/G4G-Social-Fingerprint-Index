@@ -407,6 +407,11 @@ async function ensureSfiColumns(env) {
   }
   sfiColumnsReady = true;
 }
+function b64url(str) {
+  const bytes = new TextEncoder().encode(str); let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
 // Version 2 stage log: { cause_start, cause_done, strength_start, ... } -> ISO times. Only known keys are kept.
 const SFI_STAGES = ["cause", "strength", "mission", "action"];
 function cleanStageLog(v) {
@@ -653,7 +658,11 @@ function buildSfiReport(p, content, opts = {}) {
   const gCount = (k, id) => { if (!GR) return 0; const x = (k === "cause" ? GR.causes : GR.strengths).find((y) => y.id === id); return (x && x.n) || 0; };
   const V2 = p.sfi_v === 2; // Index version 2: Causes -> Strengths -> Mission -> Actions, statement written inside the Index
   const FOUND = M && (M.prompt || (M.summary || []).length); // "how you want to get involved" is done (My Mission, Part 2)
-  const link = n => SFI_NEXT_LINKS[n] !== SFI_LINK_STATEMENT ? SFI_NEXT_LINKS[n] : V2 ? (FOUND ? SFI_LINK_ANALYZE : M ? SFI_LINK_FIND : SFI_LINK_STATEMENT) : M ? SFI_LINK_ANALYZE : SFI_LINK_STATEMENT;
+  // Version 2: the Find link carries causes, strengths and statement after "#", so My Mission Part 2 works on any device.
+  const findUrl = V2 && M ? SFI_FIND_URL + "#sfi=" + b64url(JSON.stringify({ c: p.top_causes || [], s: p.top_strengths || [],
+    m: { purpose: M.purpose || "", vision: M.vision || "", mission: M.mission || "", combined: M.combined } })) : SFI_FIND_URL;
+  const FIND = { ...SFI_LINK_FIND, url: findUrl };
+  const link = n => SFI_NEXT_LINKS[n] !== SFI_LINK_STATEMENT ? SFI_NEXT_LINKS[n] : V2 ? (FOUND ? SFI_LINK_ANALYZE : M ? FIND : SFI_LINK_STATEMENT) : M ? SFI_LINK_ANALYZE : SFI_LINK_STATEMENT;
   const W = { // wording: version 2 talks about actions, not steps
     plan: V2 ? "Actions You Selected" : "Your next steps",
     first: V2 ? (next0 => next0 > 1 ? "Your first action" : "Your action") : (next0 => next0 > 1 ? "Your first step" : "Your next step"),
@@ -733,7 +742,7 @@ function buildSfiReport(p, content, opts = {}) {
       { t: "Discover your causes", s: DONE },
       { t: "Identify your strengths", s: DONE },
       { t: "Write your giving statement", s: M ? DONE : NEXT, url: SFI_MISSION_URL, label: "Write my giving statement" },
-      { t: "Find organizations that fit: how you want to get involved, plus a search prompt", s: M ? NEXT : SOON, url: SFI_FIND_URL, label: "Find organizations" },
+      { t: "Find organizations that fit: how you want to get involved, plus a search prompt", s: M ? NEXT : SOON, url: findUrl, label: "Find organizations" },
     ] },
     { title: "Analyze", blurb: "Look closely at the organizations you've found, and see where you can make the most impact.", steps: [
       { t: "The Numbers: check an organization's finances", s: OPEN, url: SFI_ANALYZER_URL, label: SFI_ANALYZER_NAME },
