@@ -7,6 +7,8 @@
   "main": "worker.js",
   "compatibility_date": "2026-10-01",
   "workers_dev": true,
+  // Daily at 17:07 UTC (9:07 a.m. Pacific): "Save and finish later" reminders.
+  "triggers": { "crons": ["7 17 * * *"] },
   "d1_databases": [
     {
       "binding": "DB",

@@ -1,5 +1,6 @@
 // Gateway for Good API (Cloudflare Worker) — version 3
 import { buildSfiPdf, toBase64 } from "./sfi-pdf.js";
+import { sfiPause, sfiResume, sfiReminders } from "./sfi-pause.js";
 // Dashboard setup:
 //   Binding:  D1 database, variable name DB  ->  gfg-research
 //   Secrets:  ANTHROPIC_API_KEY, RESEND_API_KEY, TURNSTILE_SECRET (live since Oct 25, 2026)
@@ -17,6 +18,9 @@ import { buildSfiPdf, toBase64 } from "./sfi-pdf.js";
 //                         plus 501(c) subsection, NTEE category and latest revenue (used by the organization list)
 //   POST /sfi/report   returns the on-screen report HTML for the results screen (stores nothing)
 //   POST /mission/report returns My Mission's updated report HTML for the PDF download (stores nothing, sends nothing)
+//   POST /sfi/pause    "Save and finish later": stores the spot, emails a link back to it (sfi-pause.js)
+//   POST /sfi/resume   returns the saved spot for that link
+//   cron (daily)       one opt-in reminder for people who paused and haven't come back (sfi-pause.js)
 //   POST /sfi/pdf      returns the Social Fingerprint report as a printable PDF file (stores nothing, sends nothing)
 //   POST /sfi          saves Social Fingerprint progress (milestones) and the finished response; emails the report once on completion; syncs Kajabi
 //   GET  /admin/export, /admin/kajabi-test   retired: they need ADMIN_KEY, which was deleted Oct 25, 2026 (use g4g-admin)
@@ -45,6 +49,10 @@ const CAUSES = { animal: "Animal Care", arts: "Arts & Culture", cultural: "Cultu
 const STRENGTHS = { admin: "Administrator", artist: "Artist", connector: "Connector", craft: "Craftsperson", educator: "Educator", facilitator: "Facilitator", host: "Host", influencer: "Influencer", innovator: "Innovator", investor: "Investor", mediator: "Mediator", organizer: "Organizer", professional: "Professional", pm: "Project Manager", champion: "Champion", social: "Social Media Expert", tech: "Tech Savvy", troubleshooter: "Troubleshooter", volunteer: "Volunteer", other: "Another Strength" };
 
 export default {
+  // Daily: reminder emails for "Save and finish later" (only for people who asked for one).
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(sfiReminders(env).then((r) => console.log("sfi reminders", JSON.stringify(r))).catch((e) => console.error("sfi reminders", e)));
+  },
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const origin = request.headers.get("Origin") || "";
@@ -66,6 +74,8 @@ export default {
         if (url.pathname === "/sfi") return saveSfi(body, request, env, ctx, cors);
         if (url.pathname === "/sfi/report") return sfiReportScreen(body, request, env, cors);
         if (url.pathname === "/sfi/pdf") return sfiPdfDownload(body, request, env, cors);
+        if (url.pathname === "/sfi/pause") return sfiPause(body, request, env, ctx, cors, bump);
+        if (url.pathname === "/sfi/resume") return sfiResume(body, request, env, cors, bump);
         if (url.pathname === "/mission/report") return missionReportScreen(body, request, env, cors);
       }
       return json({ error: "not_found" }, 404, cors);

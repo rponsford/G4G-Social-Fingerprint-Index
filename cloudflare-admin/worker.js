@@ -158,6 +158,12 @@ async function funnelCard(env) {
     const sel = FUNNEL.map(([k], i) => `SUM(CASE WHEN stages_json LIKE '%"${k}"%' THEN 1 ELSE 0 END) AS s${i}`).join(", ");
     rows = await env.DB.prepare(`SELECT ${sel}, SUM(CASE WHEN completed = 1 THEN 1 ELSE 0 END) AS done, COUNT(*) AS n FROM sfi_responses WHERE sfi_version = 2 AND ${SUSPECT_SQL}`).first();
   } catch { rows = null; } // before the first version 2 response, the columns don't exist yet
+  let pause = null; // "Save and finish later" (columns appear with the first pause)
+  try {
+    pause = await env.DB.prepare(`SELECT SUM(CASE WHEN paused_at IS NOT NULL THEN 1 ELSE 0 END) AS paused,
+      SUM(CASE WHEN paused_at IS NOT NULL AND resumed_at IS NOT NULL THEN 1 ELSE 0 END) AS back,
+      SUM(CASE WHEN paused_at IS NOT NULL AND completed = 1 THEN 1 ELSE 0 END) AS finished FROM sfi_responses WHERE sfi_version = 2 AND ${SUSPECT_SQL}`).first();
+  } catch { pause = null; }
   const head = `<h2 style="margin-top:0;font-size:17px">Where people stop (Index version 2)</h2>`;
   if (!rows || !rows.n) return `<div class="card">${head}<p class="muted">No version 2 responses yet. Once people use the new four-stage Index, this shows how many start and finish each stage.</p></div>`;
   const first = rows.s0 || 1;
@@ -165,6 +171,7 @@ async function funnelCard(env) {
     return `<tr><td>${label}</td><td>${v}</td><td>${Math.round(100 * v / first)}%</td><td>${i && prev > v ? "−" + (prev - v) : ""}</td></tr>`; }).join("");
   return `<div class="card">${head}<table><tr><th>Stage</th><th>People</th><th>Of everyone who started</th><th>Lost since the row above</th></tr>${tr}
 <tr><td><b>Got their report</b></td><td><b>${rows.done || 0}</b></td><td>${Math.round(100 * (rows.done || 0) / first)}%</td><td></td></tr></table>
+${pause && pause.paused ? `<p><b>Saved to finish later:</b> ${pause.paused} people · came back with their link: ${pause.back || 0} · went on to finish: ${pause.finished || 0}</p>` : ""}
 <p class="muted">Counts people, not visits. "Lost" means they started the row above but not this one (yet). Preview and live version 2 responses are both counted.</p></div>`;
 }
 
