@@ -189,7 +189,12 @@ export async function buildSfiPdf(model, getImage) {
   // Action plan
   const A = model.actions || [];
   if (A.length) {
-    sectionHead("My action plan", "Actions I selected", 90);
+    if (model.actionsHead) { // big "Take action now", small "Actions I selected" under it
+      need(144); y += 18;
+      pg.text(M, y + 16, model.actionsHead[1].toUpperCase(), "T", 19, C.ink, { spacing: 0.6 });
+      y += 34; pg.text(M, y, model.actionsHead[0].toUpperCase(), "B", 8, C.green, { spacing: 1.4 });
+      y += 8; pg.rect(M, y, 38, 2.5, C.green); y += 12;
+    } else sectionHead("My action plan", "Actions I selected", 90);
     const first = A[0], bw = W - 2 * M;
     const body = wrap(first.body || "", "R", 10, bw - 36);
     const h = 30 + 22 + body.length * 14 + (first.url ? 28 : 6);

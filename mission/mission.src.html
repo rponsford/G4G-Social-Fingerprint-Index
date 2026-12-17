@@ -177,6 +177,7 @@ footer { font-size: 13px; color: var(--muted); text-align: center; }
 .sites .lbl { font-size: 14px; color: var(--muted); margin-right: 2px; }
 .sites a, .sites button { font: inherit; font-size: 14px; font-weight: 600; color: var(--green-ink); background: #fff; border: 1px solid var(--line); border-radius: 999px; padding: 8px 14px; text-decoration: none; cursor: pointer; }
 .sites a:hover, .sites button:hover { border-color: var(--green); }
+.sites.ai-first a { font-size: 16px; padding: 12px 18px; border-width: 2px; border-color: var(--green); }
 .star-note { font-size: 14px; color: var(--green-ink); background: var(--green-soft); border-radius: 10px; padding: 10px 12px; }
 
 /* Group mode: one page, two voices. .grp-only shows only for "Our group"; .me-only only for "Myself". */
@@ -464,7 +465,7 @@ footer { font-size: 13px; color: var(--muted); text-align: center; }
     <div class="qrow"><h3>Faith-based organizations</h3><div class="seg" id="seg-faith"></div></div>
     <label class="field" for="note">Anything else we should know? <span class="hint" style="font-weight:400">Optional. Please don't include names or contact details.</span><textarea id="note" maxlength="200" style="min-height:76px" placeholder="e.g. I'd love something I can do on weekends with my teenager"></textarea></label>
     <div class="actions">
-      <button class="btn" type="button" data-next>Finish my Social Fingerprint</button>
+      <button class="btn" type="button" data-next>Finish my search</button>
       <button class="linkish" type="button" data-back>Back</button>
     </div>
   </section>
@@ -473,23 +474,26 @@ footer { font-size: 13px; color: var(--muted); text-align: center; }
   <section class="card" id="out" hidden aria-labelledby="h-out">
     <div class="eyebrow"><span class="me-only">Your Social Fingerprint is complete</span><span class="grp-only">Your group's Social Fingerprint is complete</span></div>
     <h1 id="h-out">Let's find where it fits.</h1>
-    <p>Here's a search prompt built from your <span class="grp-only">group's </span>Giving Statement, causes, strengths, and how you want to get involved. Paste it into any AI tool, like ChatGPT, Claude, Gemini, or Perplexity, and it will suggest organizations that match. You can also run quick web searches below.</p>
+    <p>We built a search from your <span class="grp-only">group's </span>Giving Statement, causes, strengths, and how you want to get involved. Pick an AI tool below and it will open with your search already filled in, ready to suggest organizations that match.</p>
     <div class="summary" id="summary"></div>
     <div class="actions"><button class="linkish" type="button" id="edit-answers">Change my answers</button></div>
 
-    <h2>Your search prompt</h2>
-    <pre class="promptbox" id="promptbox" tabindex="0" aria-label="Your search prompt"></pre>
-    <div class="actions">
-      <button class="btn" type="button" id="copy-prompt">Get My Search Prompt (copy)</button>
-      <button class="btn soon" type="button" disabled title="Coming soon">Get My Fingerprint Match · coming soon</button>
-    </div>
-    <div class="sites" aria-label="Open the prompt in an AI tool">
-      <span class="lbl">Or open it in:</span>
+    <h2>Search with an AI tool</h2>
+    <p class="hint">Tap one to open it with your search ready to go. Gemini can't take a search in its link, so we copy it for you to paste.</p>
+    <div class="sites ai-first" aria-label="Open your search in an AI tool">
       <a id="open-chatgpt" target="_blank" rel="noopener">ChatGPT</a>
       <a id="open-claude" target="_blank" rel="noopener">Claude</a>
       <a id="open-perplexity" target="_blank" rel="noopener">Perplexity</a>
       <a id="open-gemini" target="_blank" rel="noopener">Gemini</a>
       <a id="open-grok" target="_blank" rel="noopener">Grok</a>
+    </div>
+
+    <h3>Your AI search prompt</h3>
+    <p class="hint">Using a different AI tool? Copy this prompt and paste it in. It's written for AI tools, not for a regular web search.</p>
+    <pre class="promptbox" id="promptbox" tabindex="0" aria-label="Your AI search prompt"></pre>
+    <div class="actions">
+      <button class="btn" type="button" id="copy-prompt">Copy my AI search prompt</button>
+      <button class="btn soon" type="button" disabled title="Coming soon">Get My Fingerprint Match · coming soon</button>
     </div>
     <div class="websearch">
       <h3>Or search the web</h3>

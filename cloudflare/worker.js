@@ -687,6 +687,11 @@ function buildSfiReport(p, content, opts = {}) {
   const btn = (url, label, inverse) => `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:12px 0 2px"><tr><td style="background:${inverse ? "#ffffff" : GREEN};border-radius:10px"><a href="${esc(url)}" target="_blank" style="display:inline-block;padding:12px 20px;${FONT}font-size:15px;font-weight:bold;color:${inverse ? DARK : "#ffffff"};text-decoration:none;white-space:nowrap">${esc(label)} &rarr;</a></td></tr></table>`;
   const ul = items => items && items.length ? `<ul style="margin:6px 0 0;padding-left:20px;${FONT}font-size:15px;line-height:1.5;color:${INK}">${items.map(i => `<li style="margin:2px 0">${esc(i)}</li>`).join("")}</ul>` : "";
   // Section heading: bold green label + large title + green rule.
+  // Version 2 action plan: big "Take action now", then the small "Actions You Selected" under it (Yale, Dec 17).
+  const actionHead = () => `<tr><td style="padding:30px 28px 8px">
+    <div style="${H}font-size:28px;line-height:1.15;text-transform:uppercase;letter-spacing:1px">Take action now</div>
+    <div style="${FONT}font-size:13px;letter-spacing:2px;text-transform:uppercase;color:${GREEN};font-weight:bold;margin-top:6px">Actions You Selected</div>
+    <div style="width:56px;height:4px;background:${GREEN};border-radius:2px;margin-top:10px;font-size:0;line-height:0">&nbsp;</div></td></tr>`;
   const sectionHead = (eyebrow, title) => `<tr><td style="padding:30px 28px 8px">
     <div style="${FONT}font-size:13px;letter-spacing:2px;text-transform:uppercase;color:${GREEN};font-weight:bold">${esc(eyebrow)}</div>
     <div style="${H}font-size:26px;line-height:1.2;margin-top:4px">${esc(title)}</div>
@@ -861,7 +866,7 @@ function buildSfiReport(p, content, opts = {}) {
         : P(`<b>Congratulations, and thank you for taking the first step in your giving journey!</b> Based on your responses, here are your next steps, as well as the causes and strengths you've selected.`, "text-align:center")}
   </td></tr>
 
-  ${next.length ? `${sectionHead("Your action plan", W.plan)}
+  ${next.length ? `${V2 ? actionHead() : sectionHead("Your action plan", W.plan)}
   ${featured(next[0])}
   ${next.slice(1).map(more).join("")}` : ""}
   ${ideasBlock}
@@ -908,7 +913,7 @@ ${body.replace("<!--SFI_SHARE-->", "")}
     if (GR) { T.push("GROUP SNAPSHOT"); gRows.forEach(([k, v]) => T.push(`${k}: ${v}`)); T.push(""); }
   } else T.push("Congratulations, and thank you for taking the first step in your giving journey! Based on your responses, here are your next steps, as well as the causes and strengths you've selected.", "");
   if (next.length) {
-    T.push(V2 ? "ACTIONS YOU SELECTED" : "YOUR NEXT STEPS");
+    T.push(V2 ? "TAKE ACTION NOW: ACTIONS YOU SELECTED" : "YOUR NEXT STEPS");
     next.forEach((n, i) => { const l = link(n); T.push(`${i + 1}. ${title(n)}`, `   ${l.body}`); if (l.url) T.push(`   ${l.label}: ${l.url}`); });
     T.push("");
   }
@@ -950,6 +955,7 @@ ${body.replace("<!--SFI_SHARE-->", "")}
     statement: M ? { combined: M.combined, who: M.who, purpose: M.purpose, vision: M.vision, mission: M.mission, label: (M.isGroup ? "Our" : "My") + " Giving Statement" } : null,
     causes: causes.map(pdfCard("cause")), strengths: strengths.map(pdfCard("strength")),
     causesTitle: GR ? "Our focus causes" : "The causes I care about most", strengthsTitle: GR ? "The strengths we bring" : "The strengths I bring",
+    actionsHead: V2 ? ["Actions I selected", "Take action now"] : null,
     actions: next.map(n => { const l = link(n); return { title: title(n), body: plain(l.body), label: l.label, url: l.url }; }),
     ideas: pdfIdeas.map(plain),
     path: PATH.map(st => ({ title: st.title, here: !!st.here, steps: st.steps.map(x => ({ t: x.t, s: x.s, url: x.url })) })),
