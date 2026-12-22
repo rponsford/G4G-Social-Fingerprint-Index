@@ -86,8 +86,9 @@ export async function buildListPdf(model, getImage) {
     if (big && o.how) parts.push(["How I could help: ", o.how, "R"]);
     const ls = parts.map(([lab, t]) => wrap(lab + t, "R", 9.5, inner));
     const badgeLs = (o.badges || []).map((b) => "\u2022 " + b.label);
+    const cards = (o.cards || []).filter((c) => images["cause_" + c.id]);
     const links = [o.website ? ["Website", o.website] : null, o.link && o.link !== o.website ? ["Get involved", o.link] : null, model.analyzerUrl && o.einFmt ? ["Check the numbers", model.analyzerUrl + "?ein=" + o.einFmt.replace("-", "")] : null].filter(Boolean);
-    const h = 18 + nameLs.length * (big ? 17 : 15) + 14 + ls.reduce((t, l) => t + l.length * 13 + 3, 0) + badgeLs.length * 13 + (links.length ? 22 : 0) + 8;
+    const h = 18 + nameLs.length * (big ? 17 : 15) + 14 + (cards.length ? 40 : 0) + ls.reduce((t, l) => t + l.length * 13 + 3, 0) + badgeLs.length * 13 + (links.length ? 22 : 0) + 8;
     need(h + 8);
     pg.rrect(M, y, bw, h, 10, big ? C.white : C.white, big ? C.green : C.line, big ? 1.3 : 0.75);
     let cy = y + 18;
@@ -96,6 +97,16 @@ export async function buildListPdf(model, getImage) {
     for (const l of nameLs) { pg.text(nx, cy + 6, l, "T", big ? 14 : 12.5, C.ink); cy += big ? 17 : 15; }
     if (meta) pg.text(M + 18, cy + 6, meta, "R", 8, C.muted);
     cy += 14;
+    if (cards.length) { // the cause cards this organization serves
+      let cx = M + 18;
+      for (const c of cards) {
+        pg.image("cause_" + c.id, cx, cy, 32, 32, 6);
+        pg.text(cx + 40, cy + 15, "CAUSE", "B", 6.5, C.muted, { spacing: 0.8 });
+        pg.text(cx + 40, cy + 27, c.name, "B", 9.5, C.green);
+        cx += 40 + Math.max(60, width(c.name, "B", 9.5)) + 22;
+      }
+      cy += 40;
+    }
     for (const b of badgeLs) { pg.text(M + 18, cy + 6, b, "B", 8.5, C.green); cy += 13; }
     ls.forEach((lines) => { for (const l of lines) { pg.text(M + 18, cy + 8, l, "R", 9.5, C.ink); cy += 13; } cy += 3; });
     if (links.length) {
@@ -111,6 +122,7 @@ export async function buildListPdf(model, getImage) {
     y += h + 8;
   };
 
+  for (const o of [...(model.top || []), ...(model.others || [])]) for (const c of o.cards || []) await img("cause_" + c.id, c.img);
   if (model.top && model.top.length) {
     sectionHead("My top picks", "Where I'll start", 120);
     model.top.forEach((o, i) => orgCard(o, i + 1, true));

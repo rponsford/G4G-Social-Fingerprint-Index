@@ -85,6 +85,13 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 .badge.spotlight { background: var(--gold-soft); color: #7a5200; }
 .badge.analyzed { background: var(--sky-soft); color: #00577a; }
 .badge.verified { background: var(--green-soft); color: var(--green-ink); }
+.cards { display: flex; flex-wrap: wrap; gap: 10px; }
+.ccard { display: flex; align-items: center; gap: 8px; background: var(--green-soft); border-radius: 10px; padding: 5px 10px 5px 5px; }
+.ccard img { width: 40px; height: 40px; border-radius: 7px; object-fit: cover; }
+.ccard small { display: block; font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.ccard b { font-size: 13px; color: var(--green-ink); }
+.ccard.str { background: var(--sky-soft); }
+.ccard.str b { color: #00577a; }
 .org .acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .org .acts a { font-size: 14px; font-weight: 600; }
 .loading { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 28px 10px; text-align: center; }
@@ -410,6 +417,7 @@ details[open] summary { margin-bottom: 10px; }
     return `<div class="org${mode === "list" ? (isTop ? " saved top" : "") : isSaved ? " saved" : ""}">
       <h3>${esc(o.name)}</h3>${meta ? `<div class="meta">${esc(meta)}</div>` : ""}
       ${badges ? `<div class="badges">${badges}</div>` : ""}
+      ${cardsHTML(o)}
       ${o.what ? `<p>${esc(o.what)}</p>` : ""}
       ${o.why ? `<p class="why"><b>Why it fits:</b> ${esc(o.why)}</p>` : ""}
       ${o.how && mode !== "list" ? `<p class="why"><b>How you could help:</b> ${esc(o.how)}</p>` : ""}
@@ -422,6 +430,23 @@ details[open] summary { margin-bottom: 10px; }
         ${o.ein ? `<a href="${esc(ANALYZER_URL)}?ein=${esc(o.ein)}" target="_blank" rel="noopener">Check the numbers</a>` : ""}
       </div></div>`;
   }
+  // Which of the person's cause cards (and strength) an organization serves: the one the search named,
+  // plus any other of their causes its description mentions.
+  const norm = (t) => String(t || "").toLowerCase().replace(/&/g, "and").replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim();
+  function orgCauses(o) {
+    if (Array.isArray(o.causes) && o.causes.length) return o.causes;
+    const named = norm(o.cause), text = norm([o.why, o.what].join(" "));
+    const out = [];
+    for (const id of S.causes) { const l = norm(CAUSES[id]); if (l && (named === l || named.includes(l) || l.includes(named) && named)) out.push(id); }
+    for (const id of S.causes) { const l = norm(CAUSES[id]); if (!out.includes(id) && l && text.includes(l)) out.push(id); }
+    return out.slice(0, 2);
+  }
+  function orgStrength(o) { const n = norm(o.strength); return S.strengths.find((id) => n && norm(STRENGTHS[id]) === n) || ""; }
+  const cardsHTML = (o) => {
+    const cs = orgCauses(o), st = orgStrength(o);
+    if (!cs.length && !st) return "";
+    return `<div class="cards">${cs.map((id) => `<span class="ccard"><img src="${ICONS}cause/${id}.jpg" alt="" loading="lazy"><span><small>Your cause</small><b>${esc(CAUSES[id])}</b></span></span>`).join("")}${st ? `<span class="ccard str"><img src="${ICONS}strength/${st}.jpg" alt="" loading="lazy"><span><small>Uses your strength</small><b>${esc(STRENGTHS[st])}</b></span></span>` : ""}</div>`;
+  };
   const money = (n) => n >= 1e9 ? "$" + (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? "$" + (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? "$" + Math.round(n / 1e3) + "K" : "$" + Math.round(n);
   const keyed = (list) => list.map((o, i) => Object.assign(o, { key: o.ein || "n" + i + ":" + o.name }));
   R.results = () => {
@@ -545,7 +570,7 @@ details[open] summary { margin-bottom: 10px; }
     const sb = $("#send"); if (sb) sb.onclick = sendList;
     const pb = $("#pdf"); if (pb) pb.onclick = downloadPdf;
   };
-  const listBody = () => Object.assign(payload(), { orgs: S.orgs, token: S.token, page: location.origin + location.pathname });
+  const listBody = () => Object.assign(payload(), { orgs: S.orgs.map((o) => Object.assign({}, o, { causes: orgCauses(o) })), token: S.token, page: location.origin + location.pathname });
   let saveT = null;
   function autoSave() { clearTimeout(saveT); saveT = setTimeout(() => { post("/find/list", listBody()).then((r) => r.json()).then((d) => { if (d.token) { S.token = d.token; save(); } }).catch(() => {}); }, 800); }
   async function sendList() {

@@ -306,7 +306,9 @@ async function verifyOne(o, ppGet) {
     const { data } = await ppGet("organizations/" + o.ein + ".json");
     if (data && data.organization) {
       const v = fromOrg(data);
-      if (nameScore(o.name, v.legal) >= 0.5 || (o.state && v.state === o.state && nameScore(o.name, v.legal) >= 0.34)) return { ...o, verified: v, how_verified: "ein" };
+      // The EIN must really belong to this organization: names must mostly match (a wrong EIN from the
+      // search, e.g. another Meals on Wheels chapter, falls through to the name lookup below).
+      if (nameScore(o.name, v.legal) >= 0.7 && (!o.state || !v.state || v.state === o.state)) return { ...o, verified: v, how_verified: "ein" };
     }
   }
   const q = encodeURIComponent(o.name) + (o.state ? "&state%5Bid%5D=" + o.state : "");
@@ -386,7 +388,7 @@ export async function runFind(env, ctx, deps, p, model, opts = {}) {
   const { CAUSES, STRENGTHS, ppGet, sendEmail } = deps;
   await ensureFindTables(env);
   const prompt = buildSearchPrompt(p, CAUSES, STRENGTHS);
-  const key = await sha256(model + "\n" + prompt);
+  const key = await sha256("v2\n" + model + "\n" + prompt); // bump "v2" when the checking rules change, so old results are redone
   const t0 = Date.now();
   if (!opts.noCache) {
     const hit = await env.DB.prepare("SELECT results_json, created_at FROM find_cache WHERE key = ?").bind(key).first();
@@ -538,6 +540,7 @@ export const LIST = {
   linkDays: 180,
 };
 const PAGE_HOSTS = ["www.gatewayforgood.com", "gatewayforgood.com", "tools.gatewayforgood.com"];
+const CAUSE_IDS = Object.keys(FIND_OPTIONS.CAUSE_TERMS);
 const escH = (t) => String(t == null ? "" : t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const url = (u) => { const v = s(u, 400); return /^https?:\/\/[^\s"'<>]+$/i.test(v) ? v : ""; };
 
@@ -552,6 +555,7 @@ function cleanOrg(o) {
     website: url(o.website), link: url(o.link), what: s(o.what, 300), how: s(o.how, 300), why: s(o.why, 300),
     revenue: isFinite(Number(o.revenue)) && o.revenue !== null && o.revenue !== "" ? Number(o.revenue) : null, year: s(o.year, 4),
     source: o.source === "added" ? "added" : "search", top: !!o.top,
+    causes: (Array.isArray(o.causes) ? o.causes : []).map((c) => s(c, 30)).filter((c, i, a) => CAUSE_IDS.includes(c) && a.indexOf(c) === i).slice(0, 2),
     badges: (Array.isArray(o.badges) ? o.badges : []).slice(0, 3).map((b) => ({ kind: b && b.kind === "spotlight" ? "spotlight" : "analyzed", label: s(b && b.label, 80), url: url(b && b.url) })).filter((b) => b.label),
   };
 }
@@ -577,11 +581,13 @@ function listModel(L, deps) {
   return {
     title: first ? first + "\u2019s Giving List" : LIST.title, docTitle: (first ? first + "'s " : "My ") + "Giving List", date,
     statement: p.statement, causes: p.causes.map((c) => ({ name: deps.CAUSES[c] })), strengths: p.strengths.map((x) => ({ name: deps.STRENGTHS[x] })),
-    summary: summaryRows(p), top: orgs.filter((o) => o.top), others: orgs.filter((o) => !o.top),
+    summary: summaryRows(p),
+    top: orgs.filter((o) => o.top).map((o) => withCards(o, deps)), others: orgs.filter((o) => !o.top).map((o) => withCards(o, deps)),
     prompt: buildCopyPrompt(p, deps.CAUSES, deps.STRENGTHS), logo: "https://tools.gatewayforgood.com/givinglens/img/g4g-logo-pdf.jpg",
     analyzerUrl: LIST.analyzerUrl, analyzerLabel: "MyCharityAnalyzer.com",
   };
 }
+const withCards = (o, deps) => ({ ...o, cards: (o.causes || []).map((c) => ({ id: c, name: deps.CAUSES[c], img: "https://tools.gatewayforgood.com/images/pdf/cause/" + c + ".jpg" })) });
 const pdfName = (first) => ((first || "").replace(/[^A-Za-z0-9 ]/g, "").trim().replace(/\s+/g, "-") || "My") + "-Giving-List.pdf";
 
 async function ensureListTable(env) {
