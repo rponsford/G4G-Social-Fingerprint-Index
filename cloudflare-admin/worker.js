@@ -249,6 +249,15 @@ async function kajabiContacts(env) {
     if (m.subscribe === "yes") p.sub = true;
     p.tags.add("Tool: Charity Analyzer"); cs(p, m.causes, "");
   }
+  // Find Organizations: people who emailed themselves their Giving List
+  for (const r of await rowsOf(env, "SELECT email, first_name, subscribe, age_range, list_json FROM giving_lists WHERE email IS NOT NULL AND email != '' AND emailed_at IS NOT NULL ORDER BY created_at")) {
+    const p = get(r.email); if (!p) continue;
+    const minor = r.age_range === "13-17"; if (minor) p.minor = true;
+    if (r.first_name && !p.name) p.name = r.first_name;
+    if (r.subscribe && !minor) p.sub = true;
+    let d = {}; try { d = JSON.parse(r.list_json || "{}"); } catch {}
+    p.tags.add("Tool: Find Organizations"); cs(p, (d.p && d.p.causes || []).join("; "), (d.p && d.p.strengths || []).join("; "));
+  }
   for (const p of people.values()) { if (p.minor) { p.sub = false; for (const t of [...p.tags]) if (t.startsWith("Group: ")) p.tags.delete(t); } }
   return [...people.values()];
 }
