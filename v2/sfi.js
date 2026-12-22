@@ -595,7 +595,7 @@ async function fpRender(){
 }
 function wireFpShare(){
   const box=$("#fpbox"); if(!box) return;
-  const note=t=>{const n=$("#fpnote");n.textContent=t;n.hidden=!t};
+  const note=t=>{const n=$("#fpnote");if(!n)return;n.textContent=t;n.hidden=!t};
   const ga=how=>{ S.ans.shares=(S.ans.shares||[]).concat([fpKind+":"+how]).slice(-12); try{ if(typeof window.gtag==="function") window.gtag("event","sfi_share",{method:how,content:fpKind+"_image",index:idxId,sfi_v:2}) }catch(e){}};
   let ready=null;
   const build=()=>{ ready=fpRender().then(()=>{ const im=$("#fpimg"); if(im){ im.src=fpUrl; im.hidden=false } return true }).catch(e=>{ console.warn("[Social Fingerprint] share image unavailable",e); box.hidden=true; return false }); return ready };
@@ -635,7 +635,7 @@ function shareHTML(){
 function invited(how){ S.ans.invites=(S.ans.invites||[]).concat([S.phase+":"+how]).slice(-12); if(typeof onInvited==="function") onInvited(how) }
 let onInvited=null;
 function wireShare(){
-  const note=t=>{const n=$("#share-note");n.textContent=t;n.hidden=!t};
+  const note=t=>{const n=$("#share-note");if(!n)return;n.textContent=t;n.hidden=!t};
   const ga=how=>{try{ if(typeof window.gtag==="function") window.gtag("event","sfi_share",{method:how,index:idxId}) }catch(e){}};
   $("#share").onclick=async()=>{
     if(navigator.share){ try{ await navigator.share({title:"Social Fingerprint",text:SHARE_TEXT,url:SHARE_URL}); ga("share_sheet"); invited("share_sheet"); return }catch(e){ if(e&&e.name==="AbortError") return } }
@@ -922,7 +922,10 @@ function wireVideos(){
   });
 }
 const WIDE=["results","milestone"];
-function render(){app.classList.toggle("wide",WIDE.includes(S.phase));R[S.phase]();const b=$("#back");if(b&&!b.onclick)b.onclick=back;wireVideos();wireTrail();track();keepPlace()}
+// "Finish later" on every screen once the age is known (Dec 22). Screens without the trail get the bar at the top.
+const NOPAUSE=["welcome","results","pause","paused","resumeload","resume"];
+function addSavebar(){ if(!canPause()||NOPAUSE.includes(S.phase)||app.querySelector("[data-pause]"))return; app.insertAdjacentHTML("afterbegin",savebarHTML()) }
+function render(){app.classList.toggle("wide",WIDE.includes(S.phase));R[S.phase]();addSavebar();const b=$("#back");if(b&&!b.onclick)b.onclick=back;wireVideos();wireTrail();track();keepPlace()}
 // Google Analytics (already on the Kajabi site): one event per new screen, so drop-off shows as a funnel.
 let lastStep="";
 function track(){

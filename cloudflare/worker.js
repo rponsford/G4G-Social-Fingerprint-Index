@@ -575,6 +575,19 @@ const SFI_LINK_ANALYZE = { url: SFI_ANALYZER_URL, label: "Analyze an organizatio
 const SFI_FIND_URL = SFI_MISSION_URL + "?step=involved";
 const SFI_LINK_FIND = { url: SFI_FIND_URL, label: "Find organizations that fit",
   body: "Your giving statement is written. Next, answer six quick questions about how you want to get involved, and we'll turn your Social Fingerprint into a search for organizations that fit you." };
+// Version 2 giving path: stage and step names as people see them (report, email text and PDF).
+// Renaming a stage or step = change it here.
+const SFI_PATH_V2 = {
+  connect: { title: "Connect", blurb: "Know what you care about, what you bring, and why you give.",
+    steps: ["Causes: discover what you care about most", "Strengths: identify what you bring", "Mission: write your giving statement"],
+    out: "The result: your Social Fingerprint\u00ae Report." },
+  analyze: { title: "Analyze", blurb: "Find organizations that fit you, then look closely at each one.",
+    steps: ["Organizations: find organizations that fit you", "Numbers: check an organization's finances", "People: an organization's leadership and culture"],
+    out: "The result: your Charity Match Report, the organizations that fit you best." },
+  invest: { title: "Invest", blurb: "Put your giving to work and see what changes.",
+    steps: ["Commit: decide where your giving goes", "Give: your money, your time, or a blend", "Measure: the impact on you, your group, and your cause"],
+    out: "The result: your Giving Plan." },
+};
 // Email a PDF copy of the report with every version 1 report too. Version 2 always attaches it.
 const SFI_PDF_FOR_ALL = false;
 const SFI_NEXT_LINKS = {
@@ -752,23 +765,21 @@ function buildSfiReport(p, content, opts = {}) {
   // ---------- 4. Your giving path: Connect, Analyze, Invest ----------
   // state: "done" | "next" | "open" (available now) | "soon"
   const DONE = "done", NEXT = "next", OPEN = "open", SOON = "soon";
-  const PATH = V2 && !FOUND ? [
-    { title: "Connect", here: true, blurb: "Know what you care about, what you bring, and why you give.", steps: [
-      { t: "Discover your causes", s: DONE },
-      { t: "Identify your strengths", s: DONE },
-      { t: "Write your giving statement", s: M ? DONE : NEXT, url: SFI_MISSION_URL, label: "Write my giving statement" },
-      { t: "Find organizations that fit: how you want to get involved, plus a search prompt", s: M ? NEXT : SOON, url: findUrl, label: "Find organizations" },
-    ] },
-    { title: "Analyze", blurb: "Look closely at the organizations you've found, and see where you can make the most impact.", steps: [
-      { t: "The Numbers: check an organization's finances", s: OPEN, url: SFI_ANALYZER_URL, label: SFI_ANALYZER_NAME },
-      { t: "The People: an organization's leadership and culture", s: SOON },
-      { t: "The Impact: where your giving will make the most difference", s: SOON },
-    ], out: "The result: an assessment of how you can make an impact with each organization." },
-    { title: "Invest", blurb: "Take action and measure what changes.", steps: [
-      { t: "Invest your money", s: SOON },
-      { t: "Invest your time, or a blend of time and money", s: SOON },
-      { t: "Measure your impact: on you, your group, and your cause", s: SOON },
-    ] },
+  // Version 2 path (Dec 22): Connect = Causes, Strengths, Mission; Analyze = Organizations, Numbers, People;
+  // Invest = Commit, Give, Measure. Names and wording live in SFI_PATH_V2, so a rename is one edit.
+  const PV = SFI_PATH_V2;
+  const PATH = V2 ? [
+    { title: PV.connect.title, here: !M, blurb: PV.connect.blurb, steps: [
+      { t: PV.connect.steps[0], s: DONE },
+      { t: PV.connect.steps[1], s: DONE },
+      { t: PV.connect.steps[2], s: M ? DONE : NEXT, url: SFI_MISSION_URL, label: "Write my giving statement" },
+    ], out: PV.connect.out },
+    { title: PV.analyze.title, here: !!M, blurb: PV.analyze.blurb, steps: [
+      { t: PV.analyze.steps[0], s: FOUND ? DONE : M ? NEXT : SOON, url: findUrl, label: "Find organizations" },
+      { t: PV.analyze.steps[1], s: FOUND ? NEXT : OPEN, url: SFI_ANALYZER_URL, label: SFI_ANALYZER_NAME },
+      { t: PV.analyze.steps[2], s: SOON },
+    ], out: PV.analyze.out },
+    { title: PV.invest.title, blurb: PV.invest.blurb, steps: PV.invest.steps.map(t => ({ t, s: SOON })), out: PV.invest.out },
   ] : [
     { title: "Connect", here: !M, blurb: "Know what you care about and what you bring.", steps: [
       { t: "Discover your causes", s: DONE },
@@ -884,7 +895,7 @@ function buildSfiReport(p, content, opts = {}) {
   <!--SFI_SHARE-->
 
   ${sectionHead("Where you're headed", "Your giving path")}
-  <tr><td style="padding:0 28px 4px">${P(V2 && !FOUND ? `Every giving journey moves through three stages. You've finished the first ${M ? "three" : "two"} steps of <b>Connect</b>.` : M ? `Every giving journey moves through three stages. You've finished <b>Connect</b>, and you're now in <b>Analyze</b>.` : `Every giving journey moves through three stages. You've just finished the first two steps of <b>Connect</b>.`, `color:${MUTED};font-size:14px;margin:0`)}</td></tr>
+  <tr><td style="padding:0 28px 4px">${P(V2 ? (FOUND ? `Every giving journey moves through three stages. You've finished <b>${PV.connect.title}</b> and found organizations to look at. Next, check their numbers.` : M ? `Every giving journey moves through three stages. You've finished <b>${PV.connect.title}</b>. Next is <b>${PV.analyze.title}</b>, starting with finding organizations that fit you.` : `Every giving journey moves through three stages. You've finished the first two steps of <b>${PV.connect.title}</b>.`) : M ? `Every giving journey moves through three stages. You've finished <b>Connect</b>, and you're now in <b>Analyze</b>.` : `Every giving journey moves through three stages. You've just finished the first two steps of <b>Connect</b>.`, `color:${MUTED};font-size:14px;margin:0`)}</td></tr>
   ${PATH.map((st, i) => stageHtml(st, i + 1)).join("")}
 
   <tr><td align="center" style="padding:28px 28px 30px;background:#ffffff;border-top:1px solid ${LINE}">
