@@ -308,20 +308,24 @@ async function verifyOne(o, ppGet) {
       const v = fromOrg(data);
       // The EIN must really belong to this organization: names must mostly match (a wrong EIN from the
       // search, e.g. another Meals on Wheels chapter, falls through to the name lookup below).
-      if (nameScore(o.name, v.legal) >= 0.7 && (!o.state || !v.state || v.state === o.state)) return { ...o, verified: v, how_verified: "ein" };
+      const cn = String(o.name).replace(/\([^)]*\)/g, " ").replace(/['\u2019]s\b/g, "");
+      if (Math.max(nameScore(o.name, v.legal), nameScore(cn, v.legal)) >= 0.7 && (!o.state || !v.state || v.state === o.state)) return { ...o, verified: v, how_verified: "ein" };
     }
   }
   // Name lookup. ProPublica's search is literal, so try the full name, then shorter versions.
   // A match needs most words in common on its own (0.75); being in the same state or city only breaks ties,
   // so "Meals on Wheels San Diego County" can't land on "Meals on Wheels West" in Santa Monica.
-  const w = words(o.name), st = o.state ? "&state%5Bid%5D=" + o.state : "";
-  const queries = [encodeURIComponent(o.name) + st, encodeURIComponent(o.name), w.length > 4 ? encodeURIComponent(w.slice(0, 4).join(" ")) + st : "", w.length > 3 ? encodeURIComponent(w.slice(0, 3).join(" ")) + st : ""].filter(Boolean);
+  // Names often come with a program or nickname in parentheses, e.g. "(North County Service Center)" or "(VANC)".
+  const clean = String(o.name).replace(/\([^)]*\)/g, " ").replace(/['\u2019]s\b/g, "").replace(/\s+/g, " ").trim() || o.name;
+  const w = words(clean), st = o.state ? "&state%5Bid%5D=" + o.state : "";
+  const queries = [encodeURIComponent(clean) + st, encodeURIComponent(clean),
+    ...[4, 3, 2].map((n) => w.length >= n ? encodeURIComponent(w.slice(0, n).join(" ")) + st : "")].filter(Boolean);
   let best = null, bestScore = 0;
   for (const q of [...new Set(queries)]) {
     const { data } = await ppGet("search.json?q=" + q);
     for (const c of ((data && data.organizations) || []).slice(0, 25)) {
       if (o.state && c.state && c.state !== o.state) continue; // a different state is a different organization
-      const base = nameScore(o.name, c.name);
+      const base = Math.max(nameScore(clean, c.name), nameScore(o.name, c.name));
       if (base < 0.75) continue;
       const sc = base + (o.city && String(c.city || "").toLowerCase() === o.city.toLowerCase() ? 0.1 : 0);
       if (sc > bestScore) { best = c; bestScore = sc; }
@@ -389,7 +393,7 @@ export async function runFind(env, ctx, deps, p, model, opts = {}) {
   const { CAUSES, STRENGTHS, ppGet, sendEmail } = deps;
   await ensureFindTables(env);
   const prompt = buildSearchPrompt(p, CAUSES, STRENGTHS);
-  const key = await sha256("v3\n" + model + "\n" + prompt); // bump "v2" when the checking rules change, so old results are redone
+  const key = await sha256("v4\n" + model + "\n" + prompt); // bump "v2" when the checking rules change, so old results are redone
   const t0 = Date.now();
   if (!opts.noCache) {
     const hit = await env.DB.prepare("SELECT results_json, created_at FROM find_cache WHERE key = ?").bind(key).first();
