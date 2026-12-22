@@ -59,13 +59,15 @@ export async function aiAllowed(env) {
 }
 
 // Record a finished call. sendEmail(env, to, subject, html, text) is passed in to avoid a circular import.
-export async function recordAiCall(env, ctx, model, usage, sendEmail) {
+// bucket: leave out for normal use (today's total). A named bucket (e.g. "find-test") is tracked on its own,
+// doesn't count toward the daily ceiling and sends no alert.
+export async function recordAiCall(env, ctx, model, usage, sendEmail, bucket) {
   const usd = costOf(model, usage);
   await ensureTable(env);
   const row = await env.DB.prepare(
     "INSERT INTO ai_spend (day, usd, calls) VALUES (?, ?, 1) ON CONFLICT(day) DO UPDATE SET usd = usd + excluded.usd, calls = calls + 1 RETURNING usd, alerted_at"
-  ).bind(day(), usd).first();
-  if (row && !row.alerted_at && row.usd >= AI_DAILY_CEILING_USD * ALERT_SHARE && sendEmail && env.RESEND_API_KEY) {
+  ).bind(bucket || day(), usd).first();
+  if (!bucket && row && !row.alerted_at && row.usd >= AI_DAILY_CEILING_USD * ALERT_SHARE && sendEmail && env.RESEND_API_KEY) {
     // Claim the alert first so two calls at once can't both send it.
     const claim = await env.DB.prepare(
       "UPDATE ai_spend SET alerted_at = ? WHERE day = ? AND alerted_at IS NULL"

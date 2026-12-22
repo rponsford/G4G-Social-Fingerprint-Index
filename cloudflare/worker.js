@@ -2,6 +2,7 @@
 import { buildSfiPdf, toBase64 } from "./sfi-pdf.js";
 import { sfiPause, sfiResume, sfiReminders } from "./sfi-pause.js";
 import { aiAllowed, recordAiCall } from "./ai-budget.js";
+import { findOptions, findPrompt, findSearch, findTest } from "./find.js";
 // Dashboard setup:
 //   Binding:  D1 database, variable name DB  ->  gfg-research
 //   Secrets:  ANTHROPIC_API_KEY, RESEND_API_KEY, TURNSTILE_SECRET (live since Oct 25, 2026)
@@ -65,6 +66,7 @@ export default {
       if (url.pathname === "/admin/kajabi-test" && request.method === "GET") return kajabiTest(url, env);
       if (url.pathname === "/org-search" && request.method === "GET") return orgSearch(url, request, env, cors);
       if (url.pathname === "/org" && request.method === "GET") return orgLatest(url, request, env, cors);
+      if (url.pathname === "/find/options" && request.method === "GET") return findOptions(findDeps(), cors);
       if (request.method === "POST") {
         if (!isAllowedOrigin(origin)) return json({ error: "origin_not_allowed" }, 403, cors);
         const body = await readJson(request);
@@ -78,6 +80,9 @@ export default {
         if (url.pathname === "/sfi/pause") return sfiPause(body, request, env, ctx, cors, bump);
         if (url.pathname === "/sfi/resume") return sfiResume(body, request, env, cors, bump);
         if (url.pathname === "/mission/report") return missionReportScreen(body, request, env, cors);
+        if (url.pathname === "/find/prompt") return findPrompt(body, findDeps(), cors);
+        if (url.pathname === "/find/search") return findSearch(body, request, env, ctx, findDeps(), cors);
+        if (url.pathname === "/find/test") return findTest(body, request, env, ctx, findDeps(), cors);
       }
       return json({ error: "not_found" }, 404, cors);
     } catch (e) {
@@ -87,6 +92,8 @@ export default {
 };
 
 // ---------- helpers ----------
+// Helpers handed to Find Organizations (cloudflare/find.js), which can't import from this file.
+const findDeps = () => ({ json, bump, today, cleanEmail, verifyTurnstile, sendEmail, ppGet, CAUSES, STRENGTHS });
 function isAllowedOrigin(origin) {
   if (ALLOWED_ORIGINS.includes(origin)) return true;
   if (origin === "https://tools.gatewayforgood.com") return true; // test pages
