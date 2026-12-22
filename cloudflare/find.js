@@ -311,23 +311,24 @@ async function verifyOne(o, ppGet) {
       if (nameScore(o.name, v.legal) >= 0.7 && (!o.state || !v.state || v.state === o.state)) return { ...o, verified: v, how_verified: "ein" };
     }
   }
-  const q = encodeURIComponent(o.name) + (o.state ? "&state%5Bid%5D=" + o.state : "");
-  let { data } = await ppGet("search.json?q=" + q);
-  let list = (data && data.organizations) || [];
-  if (!list.length && o.state) { ({ data } = await ppGet("search.json?q=" + encodeURIComponent(o.name))); list = (data && data.organizations) || []; }
-  if (!list.length) { // ProPublica's search is literal; try the most distinctive words
-    const short = words(o.name).slice(0, 3).join(" ");
-    if (short) { ({ data } = await ppGet("search.json?q=" + encodeURIComponent(short) + (o.state ? "&state%5Bid%5D=" + o.state : ""))); list = (data && data.organizations) || []; }
-  }
+  // Name lookup. ProPublica's search is literal, so try the full name, then shorter versions.
+  // A match needs most words in common on its own (0.75); being in the same state or city only breaks ties,
+  // so "Meals on Wheels San Diego County" can't land on "Meals on Wheels West" in Santa Monica.
+  const w = words(o.name), st = o.state ? "&state%5Bid%5D=" + o.state : "";
+  const queries = [encodeURIComponent(o.name) + st, encodeURIComponent(o.name), w.length > 4 ? encodeURIComponent(w.slice(0, 4).join(" ")) + st : "", w.length > 3 ? encodeURIComponent(w.slice(0, 3).join(" ")) + st : ""].filter(Boolean);
   let best = null, bestScore = 0;
-  for (const c of list.slice(0, 10)) {
-    if (o.state && c.state && c.state !== o.state) continue; // a different state is a different organization
-    let sc = nameScore(o.name, c.name);
-    if (o.state && c.state === o.state) sc += 0.15;
-    if (o.city && String(c.city || "").toLowerCase() === o.city.toLowerCase()) sc += 0.1;
-    if (sc > bestScore) { best = c; bestScore = sc; }
+  for (const q of [...new Set(queries)]) {
+    const { data } = await ppGet("search.json?q=" + q);
+    for (const c of ((data && data.organizations) || []).slice(0, 25)) {
+      if (o.state && c.state && c.state !== o.state) continue; // a different state is a different organization
+      const base = nameScore(o.name, c.name);
+      if (base < 0.75) continue;
+      const sc = base + (o.city && String(c.city || "").toLowerCase() === o.city.toLowerCase() ? 0.1 : 0);
+      if (sc > bestScore) { best = c; bestScore = sc; }
+    }
+    if (best) break;
   }
-  if (best && bestScore >= 0.75) {
+  if (best) {
     return { ...o, verified: { ein: String(best.ein).padStart(9, "0"), legal: best.name || "", city: best.city || "", state: best.state || "", subsection: Number(best.subseccd) || null, ntee: String(best.ntee_code || "").toUpperCase(), revenue: null, year: "" }, how_verified: "name" };
   }
   return { ...o, verified: null };
@@ -388,7 +389,7 @@ export async function runFind(env, ctx, deps, p, model, opts = {}) {
   const { CAUSES, STRENGTHS, ppGet, sendEmail } = deps;
   await ensureFindTables(env);
   const prompt = buildSearchPrompt(p, CAUSES, STRENGTHS);
-  const key = await sha256("v2\n" + model + "\n" + prompt); // bump "v2" when the checking rules change, so old results are redone
+  const key = await sha256("v3\n" + model + "\n" + prompt); // bump "v2" when the checking rules change, so old results are redone
   const t0 = Date.now();
   if (!opts.noCache) {
     const hit = await env.DB.prepare("SELECT results_json, created_at FROM find_cache WHERE key = ?").bind(key).first();
