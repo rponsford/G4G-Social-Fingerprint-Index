@@ -333,6 +333,7 @@ ROOT.innerHTML = "<style>:host {\n  display: block;\n  color-scheme: light;\n  -
     } catch (e) {
       const code = e && e.code;
       if (code === "rate_limited") show($("err2"), "You've reached today's limit for drafts on this connection. You can still write your statement yourself: tap “Back to my notes,” then “I'd rather write it myself.”");
+      else if (code === "daily_limit") show($("err2"), "Gigi is resting until tomorrow. You can still write your statement yourself: tap “Back to my notes,” then “I'd rather write it myself.”");
       else if (code === "ai_not_configured") { show($("err2"), "Drafting help isn't available right now, so you can write your statement directly."); startManual(); }
       else show($("err2"), "The drafts didn't come through. Tap “Show me three more” to try again, or go back and write it yourself.");
     } finally {

@@ -1,6 +1,7 @@
 // Gateway for Good API (Cloudflare Worker) — version 3
 import { buildSfiPdf, toBase64 } from "./sfi-pdf.js";
 import { sfiPause, sfiResume, sfiReminders } from "./sfi-pause.js";
+import { aiAllowed, recordAiCall } from "./ai-budget.js";
 // Dashboard setup:
 //   Binding:  D1 database, variable name DB  ->  gfg-research
 //   Secrets:  ANTHROPIC_API_KEY, RESEND_API_KEY, TURNSTILE_SECRET (live since Oct 25, 2026)
@@ -68,7 +69,7 @@ export default {
         if (!isAllowedOrigin(origin)) return json({ error: "origin_not_allowed" }, 403, cors);
         const body = await readJson(request);
         if (!body) return json({ error: "bad_json" }, 400, cors);
-        if (url.pathname === "/draft") return draft(body, request, env, cors);
+        if (url.pathname === "/draft") return draft(body, request, env, cors, ctx);
         if (url.pathname === "/mission") return saveMission(body, request, env, ctx, cors);
         if (url.pathname === "/analysis") return saveAnalysis(body, request, env, ctx, cors);
         if (url.pathname === "/sfi") return saveSfi(body, request, env, ctx, cors);
@@ -130,10 +131,12 @@ async function health(env, cors) {
 }
 
 // ---------- /draft ----------
-async function draft(body, request, env, cors) {
+async function draft(body, request, env, cors, ctx) {
   if (!env.ANTHROPIC_API_KEY) return json({ error: "ai_not_configured" }, 503, cors);
   const ip = request.headers.get("CF-Connecting-IP") || "unknown";
   if ((await bump(env, ip + ":" + today())) > DRAFTS_PER_IP_PER_DAY) return json({ error: "rate_limited" }, 429, cors);
+  // Daily AI spending ceiling (cloudflare/ai-budget.js). The tools fall back to "write it myself".
+  if (!(await aiAllowed(env)).ok) return json({ error: "daily_limit" }, 503, cors);
 
   const notes = body.notes || {};
   const n = { purpose: clip(notes.purpose, 3000), vision: clip(notes.vision, 3000), mission: clip(notes.mission, 3000) };
@@ -189,6 +192,7 @@ Reply with only JSON in this shape:
   });
   if (!r.ok) return json({ error: "upstream_error", status: r.status }, 502, cors);
   const data = await r.json();
+  try { await recordAiCall(env, ctx, data.model || MODEL, data.usage, sendEmail); } catch (e) { console.log("ai_spend record failed", String(e)); }
   const text = (data.content || []).filter((b) => b.type === "text").map((b) => b.text).join("");
   const parsed = parseJson(text);
   if (!parsed || !Array.isArray(parsed.options)) return json({ error: "invalid_json" }, 502, cors);

@@ -761,8 +761,8 @@ function fetchDrafts(){
   fetch(DRAFT_URL(),{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({notes:{purpose:n.purpose||"",vision:n.vision||"",mission:n.mission||""},
     causes:(S.results.cause||[]).map(x=>x.id),strengths:(S.results.strength||[]).map(x=>x.id),isGroup:false})})
     .then(r=>r.json().then(d=>({ok:r.ok,status:r.status,d})))
-    .then(({ok,status,d})=>{ if(!ok||!d.options||!d.options.length) throw (status===429?"limit":"fail"); S.drafts=d.options; S.dpick=null })
-    .catch(e=>{ S.drafts={error:e==="limit"?"limit":"fail"} })
+    .then(({ok,status,d})=>{ if(!ok||!d.options||!d.options.length) throw (status===429?"limit":d&&d.error==="daily_limit"?"rest":"fail"); S.drafts=d.options; S.dpick=null })
+    .catch(e=>{ S.drafts={error:e==="limit"||e==="rest"?e:"fail"} })
     .then(()=>{ drafting=false; if(S.phase==="mission_pick") render() });
 }
 R.mission_pick=function(){
@@ -771,7 +771,7 @@ R.mission_pick=function(){
     <p class="muted"><span class="dots"><i></i><i></i><i></i></span> Gigi is reading your notes and drafting three versions…</p>${nav("")}`; return }
   if(S.drafts.error){
     app.innerHTML=`${trailHTML()}<div class="eyebrow">${esc(stageLabel())}</div><h2>Let's write it together</h2>
-    <p>${S.drafts.error==="limit"?"Gigi has drafted all she can for today on this connection.":"Gigi couldn't draft right now."} You can write your statement yourself. Your notes are already filled in.</p>
+    <p>${S.drafts.error==="limit"?"Gigi has drafted all she can for today on this connection.":S.drafts.error==="rest"?"Gigi is resting until tomorrow.":"Gigi couldn't draft right now."} You can write your statement yourself. Your notes are already filled in.</p>
     ${nav(`<button class="primary" id="own">Write it myself</button>`)}`;
     $("#own").onclick=()=>{ const n=S.mnotes||{}; S.mdraft={purpose:n.purpose||"",vision:n.vision||"",mission:n.mission||"",combined:"",drafted:false}; go("mission_refine") };
     return;
