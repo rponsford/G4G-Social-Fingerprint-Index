@@ -289,7 +289,7 @@ function nameScore(a, b) {
   const A = new Set(words(a)), B = new Set(words(b));
   if (!A.size || !B.size) return 0;
   let hit = 0; for (const w of A) if (B.has(w)) hit++;
-  return hit / Math.min(A.size, B.size);
+  return (2 * hit) / (A.size + B.size); // both names must mostly overlap, so "Meals on Wheels" doesn't match every chapter
 }
 async function verifyOne(o, ppGet) {
   const fromOrg = (d) => {
@@ -319,6 +319,7 @@ async function verifyOne(o, ppGet) {
   }
   let best = null, bestScore = 0;
   for (const c of list.slice(0, 10)) {
+    if (o.state && c.state && c.state !== o.state) continue; // a different state is a different organization
     let sc = nameScore(o.name, c.name);
     if (o.state && c.state === o.state) sc += 0.15;
     if (o.city && String(c.city || "").toLowerCase() === o.city.toLowerCase()) sc += 0.1;
