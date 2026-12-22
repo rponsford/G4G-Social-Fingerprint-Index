@@ -2,7 +2,7 @@
 import { buildSfiPdf, toBase64 } from "./sfi-pdf.js";
 import { sfiPause, sfiResume, sfiReminders } from "./sfi-pause.js";
 import { aiAllowed, recordAiCall } from "./ai-budget.js";
-import { findOptions, findPrompt, findSearch, findTest } from "./find.js";
+import { findOptions, findPrompt, findSearch, findTest, findListSave, findListLoad, findListPdf } from "./find.js";
 // Dashboard setup:
 //   Binding:  D1 database, variable name DB  ->  gfg-research
 //   Secrets:  ANTHROPIC_API_KEY, RESEND_API_KEY, TURNSTILE_SECRET (live since Oct 25, 2026)
@@ -83,6 +83,9 @@ export default {
         if (url.pathname === "/find/prompt") return findPrompt(body, findDeps(), cors);
         if (url.pathname === "/find/search") return findSearch(body, request, env, ctx, findDeps(), cors);
         if (url.pathname === "/find/test") return findTest(body, request, env, ctx, findDeps(), cors);
+        if (url.pathname === "/find/list") return findListSave(body, request, env, ctx, findDeps(), cors);
+        if (url.pathname === "/find/list/load") return findListLoad(body, request, env, findDeps(), cors);
+        if (url.pathname === "/find/list/pdf") return findListPdf(body, request, env, findDeps(), cors);
       }
       return json({ error: "not_found" }, 404, cors);
     } catch (e) {
@@ -93,7 +96,7 @@ export default {
 
 // ---------- helpers ----------
 // Helpers handed to Find Organizations (cloudflare/find.js), which can't import from this file.
-const findDeps = () => ({ json, bump, today, cleanEmail, verifyTurnstile, sendEmail, ppGet, CAUSES, STRENGTHS });
+const findDeps = () => ({ json, bump, today, cleanEmail, verifyTurnstile, sendEmail, ppGet, CAUSES, STRENGTHS, pdfImage: sfiPdfImage });
 function isAllowedOrigin(origin) {
   if (ALLOWED_ORIGINS.includes(origin)) return true;
   if (origin === "https://tools.gatewayforgood.com") return true; // test pages

@@ -387,3 +387,6 @@ export function toBase64(bytes) {
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   return btoa(s);
 }
+
+// Building blocks shared with the My Giving List PDF (list-pdf.js).
+export { Page, wrap, width, assemble, jpegInfo, C as PDF_COLORS, W as PDF_W, H as PDF_H, M as PDF_M, TOP as PDF_TOP, BOTTOM as PDF_BOTTOM };

@@ -459,7 +459,7 @@ export async function findSearch(b, request, env, ctx, deps, cors) {
   await logSearch(env, { rid, who: who.split(":")[0], model: FIND.model, cached: res.cached, ms: res.ms, usd: res.usd, searches: res.searches, found: res.found,
     verified: res.orgs ? res.orgs.length : 0, causes: p.causes.join("; "), where: JSON.stringify({ where: p.inv.where, hasZip: !!p.inv.zip }), error: res.error });
   if (res.error) return json({ error: "search_failed", prompt: buildCopyPrompt(p, deps.CAUSES, deps.STRENGTHS) }, 502, cors);
-  return json({ orgs: res.orgs, loosen: res.loosen, cached: res.cached }, 200, cors);
+  return json({ orgs: res.orgs, loosen: res.loosen, cached: res.cached, dropped: (res.dropped || []).map((d) => ({ name: d.name, city: d.city, state: d.state })) }, 200, cors);
 }
 
 // ---------- POST /find/test (temporary) ----------
@@ -520,4 +520,186 @@ async function testCases(env, deps) {
     }
   } catch {}
   return out.slice(0, 20);
+}
+
+// =====================================================================
+// My Giving List: save, reopen by link, email with the PDF, download the PDF
+// =====================================================================
+import { buildListPdf } from "./list-pdf.js";
+import { toBase64 } from "./sfi-pdf.js";
+
+export const LIST = {
+  title: "My Giving List",
+  pageUrl: "https://www.gatewayforgood.com/finding-organizations",
+  previewUrl: "https://tools.gatewayforgood.com/find/",
+  analyzerUrl: "https://www.gatewayforgood.com/charity-analyzer",
+  maxTop: 5, maxOrgs: 40,
+  emailsPerAddressPerDay: 3, emailsPerConnectionPerDay: 10, savesPerConnectionPerDay: 60,
+  linkDays: 180,
+};
+const PAGE_HOSTS = ["www.gatewayforgood.com", "gatewayforgood.com", "tools.gatewayforgood.com"];
+const escH = (t) => String(t == null ? "" : t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const url = (u) => { const v = s(u, 400); return /^https?:\/\/[^\s"'<>]+$/i.test(v) ? v : ""; };
+
+function cleanOrg(o) {
+  if (!o || typeof o !== "object") return null;
+  const ein = s(o.ein || o.einFmt, 12).replace(/\D/g, "");
+  const name = s(o.name, 160);
+  if (!name) return null;
+  return {
+    name, city: s(o.city, 60), state: s(o.state, 2).toUpperCase(), ein: ein.length === 9 ? ein : "",
+    einFmt: ein.length === 9 ? ein.replace(/^(\d{2})(\d{7})$/, "$1-$2") : "",
+    website: url(o.website), link: url(o.link), what: s(o.what, 300), how: s(o.how, 300), why: s(o.why, 300),
+    revenue: isFinite(Number(o.revenue)) && o.revenue !== null && o.revenue !== "" ? Number(o.revenue) : null, year: s(o.year, 4),
+    source: o.source === "added" ? "added" : "search", top: !!o.top,
+    badges: (Array.isArray(o.badges) ? o.badges : []).slice(0, 3).map((b) => ({ kind: b && b.kind === "spotlight" ? "spotlight" : "analyzed", label: s(b && b.label, 80), url: url(b && b.url) })).filter((b) => b.label),
+  };
+}
+function cleanList(b, deps) {
+  const p = cleanFindInput(b, deps.CAUSES, deps.STRENGTHS);
+  const orgs = (Array.isArray(b.orgs) ? b.orgs : []).slice(0, LIST.maxOrgs).map(cleanOrg).filter(Boolean);
+  let tops = 0; for (const o of orgs) { if (o.top) { tops++; if (tops > LIST.maxTop) o.top = false; } }
+  return { p, orgs, first: s(b.first_name, 40) };
+}
+function summaryRows(p) {
+  const inv = p.inv, R = [];
+  if (inv.how.length) R.push(["Get involved", inv.how.map((id) => pick(O.HOW, id).t + (inv.stars.includes(id) ? " (most important)" : "")).join(", ")]);
+  if (inv.with.length) R.push(["With", inv.with.map((id) => pick(O.WITH, id).t).join(", ")]);
+  if (inv.where.length) R.push(["Where", inv.where.map((id) => id === "place" ? (inv.place || pick(O.WHERE, id).t) : pick(O.WHERE, id).t).join(", ") + ((inv.where.includes("near") || inv.where.includes("state")) && inv.zip ? " (" + inv.zip + ")" : "")]);
+  if (inv.time && pick(O.TIME, inv.time).q) R.push(["Time", pick(O.TIME, inv.time).t]);
+  if (inv.size.length) R.push(["Size", inv.size.map((id) => pick(O.SIZE, id).t).join(", ")]);
+  if (inv.approach && pick(O.APPROACH, inv.approach).q) R.push(["Approach", pick(O.APPROACH, inv.approach).t]);
+  return R;
+}
+function listModel(L, deps) {
+  const { p, orgs, first } = L;
+  const date = new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+  return {
+    title: first ? first + "\u2019s Giving List" : LIST.title, docTitle: (first ? first + "'s " : "My ") + "Giving List", date,
+    statement: p.statement, causes: p.causes.map((c) => ({ name: deps.CAUSES[c] })), strengths: p.strengths.map((x) => ({ name: deps.STRENGTHS[x] })),
+    summary: summaryRows(p), top: orgs.filter((o) => o.top), others: orgs.filter((o) => !o.top),
+    prompt: buildCopyPrompt(p, deps.CAUSES, deps.STRENGTHS), logo: "https://tools.gatewayforgood.com/givinglens/img/g4g-logo-pdf.jpg",
+    analyzerUrl: LIST.analyzerUrl, analyzerLabel: "MyCharityAnalyzer.com",
+  };
+}
+const pdfName = (first) => ((first || "").replace(/[^A-Za-z0-9 ]/g, "").trim().replace(/\s+/g, "-") || "My") + "-Giving-List.pdf";
+
+async function ensureListTable(env) {
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS giving_lists (token_hash TEXT PRIMARY KEY, response_id TEXT, email TEXT, first_name TEXT, age_range TEXT,
+    subscribe INTEGER DEFAULT 0, list_json TEXT, org_count INTEGER, top_count INTEGER, page TEXT, created_at TEXT, updated_at TEXT, emailed_at TEXT, expires_at TEXT, kajabi_at TEXT)`).run();
+}
+const newToken = () => { const b = new Uint8Array(24); crypto.getRandomValues(b); return [...b].map((x) => x.toString(16).padStart(2, "0")).join(""); };
+function listLink(page, token) {
+  let base = LIST.pageUrl;
+  try { const u = new URL(page); if (PAGE_HOSTS.includes(u.hostname)) base = u.origin + u.pathname; } catch {}
+  return base + "?list=" + token;
+}
+
+// POST /find/list: save (and optionally email). Returns the private link token.
+export async function findListSave(b, request, env, ctx, deps, cors) {
+  const { json, bump, today, cleanEmail, verifyTurnstile, sendEmail } = deps;
+  if (b.age_range === "under13") return json({ ok: true, stored: false }, 200, cors);
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  if ((await bump(env, "list-ip:" + ip + ":" + today())) > LIST.savesPerConnectionPerDay) return json({ error: "rate_limited" }, 429, cors);
+  await ensureListTable(env);
+  const L = cleanList(b, deps);
+  const minor = b.age_range === "13-17";
+  const email = cleanEmail(b.email);
+  const now = new Date().toISOString(), expires = new Date(Date.now() + LIST.linkDays * 864e5).toISOString();
+  let token = s(b.token, 64).replace(/[^a-f0-9]/g, "");
+  let hash = token.length === 48 ? await sha256(token) : "";
+  const existing = hash ? await env.DB.prepare("SELECT token_hash FROM giving_lists WHERE token_hash = ?").bind(hash).first() : null;
+  if (!existing) { token = newToken(); hash = await sha256(token); }
+  const data = JSON.stringify({ p: L.p, orgs: L.orgs, first: L.first }).slice(0, 60000);
+  const tops = L.orgs.filter((o) => o.top).length;
+  if (existing) {
+    await env.DB.prepare(`UPDATE giving_lists SET list_json = ?, org_count = ?, top_count = ?, first_name = ?, email = COALESCE(?, email), subscribe = CASE WHEN ? = 1 THEN 1 ELSE subscribe END,
+      updated_at = ?, expires_at = ? WHERE token_hash = ?`).bind(data, L.orgs.length, tops, L.first, email, b.subscribe && !minor ? 1 : 0, now, expires, hash).run();
+  } else {
+    await env.DB.prepare(`INSERT INTO giving_lists (token_hash, response_id, email, first_name, age_range, subscribe, list_json, org_count, top_count, page, created_at, updated_at, expires_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(hash, s(b.response_id, 80) || null, email, L.first, s(b.age_range, 10) || null, b.subscribe && !minor ? 1 : 0,
+      data, L.orgs.length, tops, s(b.page, 300), now, now, expires).run();
+  }
+  const link = listLink(b.page, token);
+
+  let emailed = false, emailError = "";
+  if (b.send && email) {
+    // Sending needs the same check as the search: a finished Index response, or the bot check.
+    let ok = false;
+    const rid = s(b.response_id, 80);
+    if (rid) { const row = await env.DB.prepare("SELECT completed FROM sfi_responses WHERE response_id = ?").bind(rid).first().catch(() => null); ok = !!(row && row.completed); }
+    if (!ok && env.TURNSTILE_SECRET) ok = (await verifyTurnstile(env, b.cf_turnstile, ip)) === "passed";
+    if (!ok) emailError = "human_check";
+    else if ((await bump(env, "list-to:" + email + ":" + today())) > LIST.emailsPerAddressPerDay || (await bump(env, "list-mail-ip:" + ip + ":" + today())) > LIST.emailsPerConnectionPerDay) emailError = "rate_limited";
+    else if (env.RESEND_API_KEY) {
+      const m = listModel(L, deps);
+      let attachments;
+      try { const pdf = await buildListPdf(m, deps.pdfImage); attachments = [{ filename: pdfName(L.first), content: toBase64(pdf) }]; } catch (e) { console.log("list pdf failed", String(e)); }
+      const mail = listEmail(m, link);
+      try {
+        const r = await fetch("https://api.resend.com/emails", {
+          method: "POST", headers: { Authorization: "Bearer " + env.RESEND_API_KEY, "Content-Type": "application/json" },
+          body: JSON.stringify({ from: "Gateway for Good <team@gatewayforgood.com>", to: [email], reply_to: "team@gatewayforgood.com", subject: mail.subject, html: mail.html, text: mail.text, ...(attachments ? { attachments } : {}) }),
+        });
+        emailed = r.ok;
+      } catch {}
+      if (emailed) await env.DB.prepare("UPDATE giving_lists SET emailed_at = ? WHERE token_hash = ?").bind(now, hash).run();
+      else emailError = "send_failed";
+    }
+  }
+  return json({ ok: true, token, link, emailed, emailError }, 200, cors);
+}
+
+// POST /find/list/load: reopen a list from its private link.
+export async function findListLoad(b, request, env, deps, cors) {
+  const { json, bump, today } = deps;
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  if ((await bump(env, "list-load:" + ip + ":" + today())) > 200) return json({ error: "rate_limited" }, 429, cors);
+  const token = s(b.token, 64).replace(/[^a-f0-9]/g, "");
+  if (token.length !== 48) return json({ error: "not_found" }, 404, cors);
+  await ensureListTable(env);
+  const row = await env.DB.prepare("SELECT list_json, expires_at, age_range FROM giving_lists WHERE token_hash = ?").bind(await sha256(token)).first();
+  if (!row) return json({ error: "not_found" }, 404, cors);
+  if (Date.parse(row.expires_at) < Date.now()) return json({ error: "expired" }, 410, cors);
+  let d = {}; try { d = JSON.parse(row.list_json); } catch {}
+  return json({ ok: true, token, age_range: row.age_range, first_name: d.first || "", causes: d.p && d.p.causes, strengths: d.p && d.p.strengths, statement: d.p && d.p.statement, inv: d.p && d.p.inv, orgs: d.orgs || [] }, 200, cors);
+}
+
+// POST /find/list/pdf: the PDF, built from what the page sends. Stores nothing.
+export async function findListPdf(b, request, env, deps, cors) {
+  const { bump, today, json } = deps;
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  if ((await bump(env, "list-pdf:" + ip + ":" + today())) > 60) return json({ error: "rate_limited" }, 429, cors);
+  const L = cleanList(b, deps);
+  const pdf = await buildListPdf(listModel(L, deps), deps.pdfImage);
+  return new Response(pdf, { status: 200, headers: { ...cors, "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="${pdfName(L.first)}"` } });
+}
+
+function listEmail(m, link) {
+  const G = "#2e7d32", D = "#1b5e20", INK = "#1d2a1f", MUT = "#5d6b5f", LINE = "#d9e0d4", F = "font-family:Arial,Helvetica,sans-serif;";
+  const orgHtml = (o, i) => `<tr><td style="padding:0 0 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:${o.top ? `2px solid ${G}` : `1px solid ${LINE}`};border-radius:12px"><tr><td style="padding:14px 16px">
+    <div style="${F}font-size:17px;font-weight:bold;color:${INK}">${i ? `<span style="color:${G}">${i}.</span> ` : ""}${escH(o.name)}</div>
+    <div style="${F}font-size:12px;color:${MUT};padding-top:2px">${escH([[o.city, o.state].filter(Boolean).join(", "), o.einFmt ? "EIN " + o.einFmt : ""].filter(Boolean).join(" \u00b7 "))}</div>
+    ${(o.badges || []).map((b) => `<div style="${F}font-size:12px;font-weight:bold;color:${G};padding-top:6px">\u2605 ${b.url ? `<a href="${escH(b.url)}" style="color:${G}">${escH(b.label)}</a>` : escH(b.label)}</div>`).join("")}
+    ${o.what ? `<div style="${F}font-size:14px;color:${INK};padding-top:8px;line-height:1.45">${escH(o.what)}</div>` : ""}
+    ${o.why && o.top ? `<div style="${F}font-size:14px;color:${INK};padding-top:6px;line-height:1.45"><b>Why it fits:</b> ${escH(o.why)}</div>` : ""}
+    <div style="${F}font-size:13px;padding-top:10px">${[o.website ? `<a href="${escH(o.website)}" style="color:${G};font-weight:bold">Website</a>` : "", o.link && o.link !== o.website ? `<a href="${escH(o.link)}" style="color:${G};font-weight:bold">Get involved</a>` : "", o.einFmt ? `<a href="${escH(m.analyzerUrl + "?ein=" + o.einFmt.replace("-", ""))}" style="color:${G};font-weight:bold">Check the numbers</a>` : ""].filter(Boolean).join(" &nbsp;\u00b7&nbsp; ")}</div>
+  </td></tr></table></td></tr>`;
+  const html = `<!doctype html><html><body style="margin:0;background:#f3f5ef"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f3f5ef"><tr><td align="center" style="padding:20px 10px">
+  <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:18px">
+  <tr><td style="padding:24px 26px 8px"><div style="${F}font-size:11px;font-weight:bold;letter-spacing:1.5px;color:${G}">GATEWAY FOR GOOD\u00ae \u00b7 FIND ORGANIZATIONS</div>
+    <div style="font-family:Georgia,serif;font-size:28px;font-weight:bold;color:${INK};padding-top:6px">${escH(m.title)}</div>
+    <div style="${F}font-size:15px;color:${MUT};padding-top:6px;line-height:1.5">Here are the organizations you saved. Your list is attached as a PDF to print or bring along, and this private link opens it again on any device:</div>
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:14px 0 6px"><tr><td style="background:${G};border-radius:10px"><a href="${escH(link)}" style="display:inline-block;padding:12px 20px;${F}font-size:15px;font-weight:bold;color:#ffffff;text-decoration:none">Open my Giving List &rarr;</a></td></tr></table>
+    <div style="${F}font-size:12px;color:${MUT}">It's yours alone, so please don't forward it.</div></td></tr>
+  ${m.statement ? `<tr><td style="padding:12px 26px 4px"><div style="background:#e3efe0;border-radius:12px;padding:14px 16px;font-family:Georgia,serif;font-style:italic;font-size:16px;color:${INK}">\u201c${escH(m.statement)}\u201d</div></td></tr>` : ""}
+  ${m.top.length ? `<tr><td style="padding:18px 26px 4px"><div style="${F}font-size:11px;font-weight:bold;letter-spacing:1.5px;color:${G}">MY TOP PICKS</div></td></tr><tr><td style="padding:8px 26px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${m.top.map((o, i) => orgHtml(o, i + 1)).join("")}</table></td></tr>` : ""}
+  ${m.others.length ? `<tr><td style="padding:12px 26px 4px"><div style="${F}font-size:11px;font-weight:bold;letter-spacing:1.5px;color:${G}">ALSO ON MY LIST</div></td></tr><tr><td style="padding:8px 26px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${m.others.map((o) => orgHtml(o, 0)).join("")}</table></td></tr>` : ""}
+  <tr><td style="padding:10px 26px 22px"><div style="background:#f3f5ef;border-radius:12px;padding:16px 18px"><div style="${F}font-size:11px;font-weight:bold;letter-spacing:1.5px;color:${G}">NEXT STEP \u00b7 ANALYZE: THE NUMBERS</div>
+    <div style="${F}font-size:15px;color:${INK};padding-top:6px;line-height:1.5">Check each top pick's finances with the Charity Analyzer. Tap \u201cCheck the numbers\u201d under any organization, or open <a href="${escH(m.analyzerUrl)}" style="color:${G};font-weight:bold">MyCharityAnalyzer.com</a>.</div></div></td></tr>
+  <tr><td style="padding:0 26px 24px;${F}font-size:11px;color:#8a958c;line-height:1.5">Results come from a web search and are checked against IRS records (ProPublica Nonprofit Explorer). Please confirm details with each organization. Gateway for Good is a registered trademark of Gateway for Good.</td></tr>
+  </table></td></tr></table></body></html>`;
+  const tx = (o, i) => `${i ? i + ". " : "- "}${o.name}${o.city || o.state ? " (" + [o.city, o.state].filter(Boolean).join(", ") + ")" : ""}${o.einFmt ? ", EIN " + o.einFmt : ""}\n${o.what ? "   " + o.what + "\n" : ""}${o.website ? "   " + o.website + "\n" : ""}`;
+  const text = `${m.title}\n\nOpen your list again: ${link}\n(It's yours alone, so please don't forward it.)\n\n${m.top.length ? "MY TOP PICKS\n" + m.top.map((o, i) => tx(o, i + 1)).join("\n") + "\n" : ""}${m.others.length ? "ALSO ON MY LIST\n" + m.others.map((o) => tx(o, 0)).join("\n") + "\n" : ""}NEXT STEP: check each top pick's finances with the Charity Analyzer: ${m.analyzerUrl}\n\nGateway for Good`;
+  return { subject: m.title + " from Gateway for Good", html, text };
 }

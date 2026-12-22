@@ -354,6 +354,12 @@ ROOT.innerHTML = "<style>:host {\n  display: block;\n  color-scheme: light;\n  -
   }
   const numSearch = attachSearch("find", "find-list", o => { activeId = ""; syncPick(); pickOrg(o); });
   const closeList = numSearch.close;
+  // ?ein=123456789 (from Find Organizations and My Giving List) opens that organization.
+  (function () {
+    const q = (new URLSearchParams(location.search).get("ein") || "").replace(/\D/g, "");
+    if (q.length < 8) return;
+    getOrg(q).then((j) => pickOrg({ name: j.name || "", ein: q, strein: j.ein || q })).catch(() => {});
+  })();
   async function pickOrg(o) {
     $("org").value = titleCase(o.name); $("ein").value = o.strein || o.ein; $("year").value = "";
     return loadFiling(o.ein || o.strein, {});
